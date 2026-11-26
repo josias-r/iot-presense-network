@@ -8,6 +8,7 @@ from mesh_activity.nodes.movement_projector import (
 )
 from mesh_activity.nodes.sensor import SensorNode
 from mesh_activity.nodes.warning_sign import WarningSignNode
+from mesh_activity.nodes.warning_sign_web import WarningSignWebServer
 
 __all__ = [
     "LocalSensorInfo",
@@ -16,4 +17,5 @@ __all__ = [
     "MovementProjector",
     "SensorNode",
     "WarningSignNode",
+    "WarningSignWebServer",
 ]

@@ -1,35 +1,53 @@
 """Warning Sign Node: autonomous edge actuator reacting to projected local motion."""
 
 import logging
+import threading
 import time
 from typing import Any
 
-from mesh_activity.common.config import Topics
+from mesh_activity.common.config import (
+    MQTT_BROKER_HOST,
+    MQTT_BROKER_PORT,
+    MQTT_KEEPALIVE_SEC,
+    Topics,
+)
+from mesh_activity.common.geo import offset_meters, project_point
 from mesh_activity.common.models import GeoPoint, MotionEvent
 from mesh_activity.common.mqtt_base import BaseMQTTNode
 from mesh_activity.nodes.local_sensors_aggregation import LocalSensorsAggregation
-from mesh_activity.nodes.movement_projector import MovementProjector
+from mesh_activity.nodes.movement_projector import (
+    MovementProjection,
+    MovementProjector,
+)
+from mesh_activity.nodes.warning_sign_web import WarningSignWebServer
 
 logger = logging.getLogger(__name__)
 
 
 class WarningSignNode(BaseMQTTNode):
-    """An autonomous road sign that projects multi-sensor motion toward a target."""
+    """An autonomous road sign that projects multi-sensor motion and serves a live map."""
 
     def __init__(
         self,
         sign_id: str,
         location: GeoPoint,
+        http_port: int,
         warning_radius_meters: float = 250.0,
         target_location: GeoPoint | None = None,
         target_radius_meters: float = 30.0,
         prediction_horizon_sec: float = 10.0,
         min_hits: int = 2,
+        http_host: str = "127.0.0.1",
     ) -> None:
         self.sign_id = sign_id
         self.location = location
+        self.http_host = http_host
+        self.http_port = http_port
         self.warning_radius_meters = warning_radius_meters
         self.target_location = target_location or location
+        self.target_radius_meters = target_radius_meters
+        self.prediction_horizon_sec = prediction_horizon_sec
+        self.min_hits = min_hits
 
         super().__init__(
             client_id=f"warning_sign_{sign_id}",
@@ -50,6 +68,47 @@ class WarningSignNode(BaseMQTTNode):
             radius_of_interest_m=self.warning_radius_meters,
             on_motion=self._on_local_motion,
         )
+
+        self._state_lock = threading.Lock()
+        self._active_warning_projection: MovementProjection | None = None
+        self._warning_triggered_at: float | None = None
+        self._warning_expires_at: float = 0.0
+
+        self.web_server = WarningSignWebServer(
+            host=self.http_host,
+            port=self.http_port,
+            state_provider=self.get_state_snapshot,
+        )
+
+    def start_http_server(self) -> int:
+        """Starts the embedded HTTP map server and returns the bound port."""
+        bound_port = self.web_server.start()
+        self.http_port = bound_port
+        logger.info(
+            "WarningSign [%s] web map listening at http://%s:%d/",
+            self.sign_id,
+            self.http_host,
+            bound_port,
+        )
+        return bound_port
+
+    def stop_http_server(self) -> None:
+        """Stops the embedded HTTP map server."""
+        self.web_server.stop()
+
+    def connect(
+        self,
+        host: str = MQTT_BROKER_HOST,
+        port: int = MQTT_BROKER_PORT,
+        keepalive: int = MQTT_KEEPALIVE_SEC,
+    ) -> None:
+        """Starts the live map HTTP server and connects to the MQTT broker."""
+        self.start_http_server()
+        try:
+            super().connect(host=host, port=port, keepalive=keepalive)
+        except Exception:
+            self.stop_http_server()
+            raise
 
     def on_connected(self) -> None:
         """Subscribes to local sensor channels upon MQTT connection."""
@@ -79,6 +138,11 @@ class WarningSignNode(BaseMQTTNode):
             return
 
         if projection.will_reach_target:
+            now = time.time()
+            with self._state_lock:
+                self._active_warning_projection = projection
+                self._warning_triggered_at = now
+                self._warning_expires_at = now + max(projection.eta_sec + 3.0, 5.0)
             logger.warning(
                 "[%s] Projected arrival within %.1fm in %.1fs "
                 "(speed=%.1fm/s, bearing=%.1fdeg, hits=%d).",
@@ -89,7 +153,6 @@ class WarningSignNode(BaseMQTTNode):
                 projection.bearing_deg,
                 len(projection.source_events),
             )
-            print("ALERT MOVEMENT CLOSE TO SIGN DETECTED")
         else:
             logger.debug(
                 "[%s] Projected movement (speed=%.1fm/s, bearing=%.1fdeg) misses target "
@@ -101,8 +164,131 @@ class WarningSignNode(BaseMQTTNode):
                 projection.eta_sec,
             )
 
+    def _serialize_event(self, event: MotionEvent) -> dict[str, Any]:
+        x_m, y_m = offset_meters(self.location, event.location)
+        return {
+            "event_id": event.event_id,
+            "sensor_id": event.sensor_id,
+            "location": {
+                "latitude": event.location.latitude,
+                "longitude": event.location.longitude,
+            },
+            "timestamp": event.timestamp,
+            "confidence": event.confidence,
+            "x_m": x_m,
+            "y_m": y_m,
+        }
+
+    def _serialize_projection(self, proj: MovementProjection) -> dict[str, Any]:
+        cpa_x, cpa_y = offset_meters(self.location, proj.projected_point)
+        horizon_loc = project_point(
+            proj.source_events[-1].location,
+            proj.bearing_deg,
+            proj.speed_mps * self.prediction_horizon_sec,
+        )
+        hz_x, hz_y = offset_meters(self.location, horizon_loc)
+        return {
+            "projected_point": {
+                "latitude": proj.projected_point.latitude,
+                "longitude": proj.projected_point.longitude,
+                "x_m": cpa_x,
+                "y_m": cpa_y,
+            },
+            "horizon_point": {
+                "latitude": horizon_loc.latitude,
+                "longitude": horizon_loc.longitude,
+                "x_m": hz_x,
+                "y_m": hz_y,
+            },
+            "distance_to_target_m": proj.distance_to_target_m,
+            "eta_sec": proj.eta_sec,
+            "speed_mps": proj.speed_mps,
+            "bearing_deg": proj.bearing_deg,
+            "will_reach_target": proj.will_reach_target,
+            "source_events": [self._serialize_event(ev) for ev in proj.source_events],
+        }
+
+    def get_state_snapshot(self) -> dict[str, Any]:
+        """Builds a JSON-serializable snapshot of the sign, sensors, tracks, and warning."""
+        now = time.time()
+        with self._state_lock:
+            active_proj = self._active_warning_projection
+            triggered_at = self._warning_triggered_at
+            expires_at = self._warning_expires_at
+
+        warning_active = active_proj is not None and now < expires_at
+        target_x_m, target_y_m = offset_meters(self.location, self.target_location)
+
+        sensors_payload: list[dict[str, Any]] = []
+        for info in sorted(
+            self.local_sensors.sensors.values(), key=lambda s: s.sensor_id
+        ):
+            sx_m, sy_m = offset_meters(self.location, info.location)
+            sensors_payload.append(
+                {
+                    "sensor_id": info.sensor_id,
+                    "location": {
+                        "latitude": info.location.latitude,
+                        "longitude": info.location.longitude,
+                    },
+                    "distance_m": info.distance_m,
+                    "x_m": sx_m,
+                    "y_m": sy_m,
+                    "is_online": info.is_online,
+                    "battery_pct": info.battery_pct,
+                    "last_heartbeat_ts": info.last_heartbeat_ts,
+                    "last_motion_ts": info.last_motion_ts,
+                }
+            )
+
+        active_projections = [
+            self._serialize_projection(proj)
+            for proj in self.projector.get_active_projections()
+        ]
+        recent_events = [
+            self._serialize_event(ev) for ev in self.projector.get_recent_events()
+        ]
+
+        return {
+            "timestamp": now,
+            "sign": {
+                "sign_id": self.sign_id,
+                "location": {
+                    "latitude": self.location.latitude,
+                    "longitude": self.location.longitude,
+                },
+                "target_location": {
+                    "latitude": self.target_location.latitude,
+                    "longitude": self.target_location.longitude,
+                },
+                "target_x_m": target_x_m,
+                "target_y_m": target_y_m,
+                "warning_radius_meters": self.warning_radius_meters,
+                "target_radius_meters": self.target_radius_meters,
+                "prediction_horizon_sec": self.prediction_horizon_sec,
+                "min_hits": self.min_hits,
+            },
+            "warning": {
+                "active": warning_active,
+                "message": (
+                    "ALERT MOVEMENT CLOSE TO SIGN DETECTED" if warning_active else None
+                ),
+                "triggered_at": triggered_at if warning_active else None,
+                "expires_at": expires_at if warning_active else None,
+                "projection": (
+                    self._serialize_projection(active_proj)
+                    if warning_active and active_proj is not None
+                    else None
+                ),
+            },
+            "active_projections": active_projections,
+            "sensors": sensors_payload,
+            "recent_events": recent_events,
+        }
+
     def stop(self) -> None:
-        """Disconnects from the MQTT broker."""
+        """Stops the HTTP server and disconnects from the MQTT broker."""
+        self.stop_http_server()
         self.disconnect()
 
 
@@ -119,6 +305,17 @@ def main() -> None:
     )
     parser.add_argument(
         "--lon", type=float, required=True, help="Longitude coordinate (e.g. 8.5430)"
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        required=True,
+        help="HTTP port for the live map web UI (e.g. 8080)",
+    )
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="HTTP bind host for the live map web UI",
     )
     parser.add_argument(
         "--radius",
@@ -153,6 +350,8 @@ def main() -> None:
     sign = WarningSignNode(
         sign_id=args.id,
         location=GeoPoint(latitude=args.lat, longitude=args.lon),
+        http_port=args.port,
+        http_host=args.host,
         warning_radius_meters=args.radius,
         target_radius_meters=args.target_radius,
         prediction_horizon_sec=args.horizon,
@@ -164,6 +363,7 @@ def main() -> None:
         f"\n[Warning Sign {args.id}] Active at ({args.lat}, {args.lon}) "
         f"with radius {args.radius}m."
     )
+    print(f"Live map: http://{args.host}:{sign.http_port}/")
     print("Listening for local sensor motion events (Press Ctrl+C to exit)...\n")
 
     try:

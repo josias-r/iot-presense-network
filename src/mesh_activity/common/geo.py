@@ -59,3 +59,15 @@ def project_point(
     )
 
     return GeoPoint(latitude=math.degrees(lat2), longitude=math.degrees(lon2))
+
+
+def offset_meters(origin: GeoPoint, point: GeoPoint) -> tuple[float, float]:
+    """Returns local tangent-plane (east_m, north_m) offset from origin to point."""
+    cos_lat0 = math.cos(math.radians(origin.latitude))
+    east_m = (
+        math.radians(point.longitude - origin.longitude)
+        * cos_lat0
+        * EARTH_RADIUS_METERS
+    )
+    north_m = math.radians(point.latitude - origin.latitude) * EARTH_RADIUS_METERS
+    return (east_m, north_m)

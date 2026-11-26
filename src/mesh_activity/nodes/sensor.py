@@ -1,8 +1,11 @@
 """Sensor Node: deploys in the forest, reports heartbeats and detects motion."""
 
 import logging
+import threading
+import uuid
 
-from mesh_activity.common.models import GeoPoint
+from mesh_activity.common.config import Topics
+from mesh_activity.common.models import GeoPoint, MotionEvent, SensorHeartbeat
 from mesh_activity.common.mqtt_base import BaseMQTTNode
 
 logger = logging.getLogger(__name__)
@@ -18,26 +21,81 @@ class SensorNode(BaseMQTTNode):
         heartbeat_interval_sec: float = 30.0,
         battery_pct: float = 100.0,
     ) -> None:
-        raise NotImplementedError
+        if heartbeat_interval_sec <= 0:
+            raise ValueError("heartbeat_interval_sec must be positive")
+
+        self.sensor_id = sensor_id
+        self.location = location
+        self.heartbeat_interval_sec = heartbeat_interval_sec
+        self.battery_pct = battery_pct
+
+        self._stop_event = threading.Event()
+        self._heartbeat_thread: threading.Thread | None = None
+
+        super().__init__(
+            client_id=f"sensor_{sensor_id}",
+            lwt_topic=Topics.sensor_status(sensor_id),
+            lwt_payload={"state": "offline", "sensor_id": sensor_id},
+        )
 
     def on_connected(self) -> None:
-        """Called once connected; starts the background heartbeat loop."""
-        raise NotImplementedError
+        """Called once connected; publishes initial heartbeat and starts loop."""
+        self.publish_heartbeat()
+        self._start_heartbeat_loop()
 
     def publish_heartbeat(self) -> None:
         """Publishes a heartbeat telemetry packet."""
-        raise NotImplementedError
+        heartbeat = SensorHeartbeat(
+            sensor_id=self.sensor_id,
+            location=self.location,
+            battery_pct=self.battery_pct,
+        )
+        self.publish_json(
+            Topics.sensor_heartbeat(self.sensor_id),
+            heartbeat.to_json(),
+            qos=0,
+        )
 
     def trigger_motion(self, confidence: float = 1.0) -> None:
         """Event triggered when movement is detected within the sensor range."""
-        raise NotImplementedError
+        event = MotionEvent(
+            event_id=str(uuid.uuid4()),
+            sensor_id=self.sensor_id,
+            location=self.location,
+            confidence=confidence,
+        )
+        self.publish_json(
+            Topics.sensor_motion(self.sensor_id),
+            event.to_json(),
+            qos=1,
+        )
+        logger.info(
+            "[%s] Motion triggered (event_id=%s).",
+            self.sensor_id,
+            event.event_id,
+        )
 
     def _start_heartbeat_loop(self) -> None:
-        raise NotImplementedError
+        if self._heartbeat_thread is not None and self._heartbeat_thread.is_alive():
+            return
+
+        def _loop() -> None:
+            while not self._stop_event.wait(self.heartbeat_interval_sec):
+                self.publish_heartbeat()
+
+        self._heartbeat_thread = threading.Thread(
+            target=_loop,
+            name=f"sensor-hb-{self.sensor_id}",
+            daemon=True,
+        )
+        self._heartbeat_thread.start()
 
     def stop(self) -> None:
         """Stops the sensor node and disconnects cleanly."""
-        raise NotImplementedError
+        self._stop_event.set()
+        if self._heartbeat_thread is not None and self._heartbeat_thread.is_alive():
+            self._heartbeat_thread.join(timeout=1.0)
+        self.disconnect()
 
 
 def main() -> None:

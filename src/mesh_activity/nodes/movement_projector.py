@@ -2,12 +2,13 @@
 
 import math
 import threading
+import time
 from dataclasses import dataclass
 
 from mesh_activity.common.geo import (
-    EARTH_RADIUS_METERS,
     calculate_bearing,
     haversine_distance,
+    offset_meters,
     project_point,
 )
 from mesh_activity.common.models import GeoPoint, MotionEvent
@@ -30,6 +31,7 @@ class MovementProjection:
 class _DAGNode:
     node_id: int
     event: MotionEvent
+    received_wall_ts: float
 
 
 def _angular_diff_deg(b1: float, b2: float) -> float:
@@ -96,6 +98,7 @@ class MovementProjector:
         self._nodes: dict[int, _DAGNode] = {}
         self._incoming: dict[int, list[tuple[int, float, float]]] = {}
         self._best_edge_path: dict[tuple[int, int], tuple[tuple[int, ...], float]] = {}
+        self._best_node_path: dict[int, tuple[int, ...]] = {}
 
     def _prune_expired_locked(self, current_ts: float) -> None:
         expired = {
@@ -121,19 +124,17 @@ class MovementProjector:
         for key in stale_edge_keys:
             self._best_edge_path.pop(key, None)
 
+        stale_node_keys = [
+            nid
+            for nid, path in self._best_node_path.items()
+            if nid in expired or any(pid in expired for pid in path)
+        ]
+        for nid in stale_node_keys:
+            self._best_node_path.pop(nid, None)
+
     def _to_local_xy(self, point: GeoPoint) -> tuple[float, float]:
         """Converts geographic coordinates to local (east_m, north_m) around target."""
-        cos_lat0 = math.cos(math.radians(self.target_location.latitude))
-        x = (
-            math.radians(point.longitude - self.target_location.longitude)
-            * cos_lat0
-            * EARTH_RADIUS_METERS
-        )
-        y = (
-            math.radians(point.latitude - self.target_location.latitude)
-            * EARTH_RADIUS_METERS
-        )
-        return (x, y)
+        return offset_meters(self.target_location, point)
 
     def _is_refractory_or_duplicate_locked(self, event: MotionEvent) -> bool:
         for node in self._nodes.values():
@@ -183,7 +184,9 @@ class MovementProjector:
 
             curr_id = self._next_node_id
             self._next_node_id += 1
-            self._nodes[curr_id] = _DAGNode(node_id=curr_id, event=event)
+            self._nodes[curr_id] = _DAGNode(
+                node_id=curr_id, event=event, received_wall_ts=time.time()
+            )
             self._incoming[curr_id] = []
 
             best_candidate: (
@@ -231,9 +234,58 @@ class MovementProjector:
             if len(winning_ids) < self.min_hits:
                 return None
 
+            self._best_node_path[curr_id] = winning_ids
             chain = tuple(self._nodes[nid].event for nid in winning_ids)
 
         return self._compute_projection(chain)
+
+    def get_recent_events(self) -> list[MotionEvent]:
+        """Returns recent motion events currently retained in the sliding window."""
+        now_wall = time.time()
+        with self._lock:
+            live_nodes = [
+                node
+                for node in self._nodes.values()
+                if now_wall - node.received_wall_ts <= self.max_event_age_sec
+            ]
+            live_nodes.sort(key=lambda node: node.event.timestamp)
+            return [node.event for node in live_nodes]
+
+    def get_active_projections(self) -> list[MovementProjection]:
+        """Returns active confirmed multi-hit trajectories ordered by urgency."""
+        now_wall = time.time()
+        chains: list[tuple[MotionEvent, ...]] = []
+
+        with self._lock:
+            live_ids = {
+                nid
+                for nid, node in self._nodes.items()
+                if now_wall - node.received_wall_ts <= self.max_event_age_sec
+            }
+            has_outgoing = {
+                prev_id
+                for nid in live_ids
+                for prev_id, _, _ in self._incoming.get(nid, ())
+                if prev_id in live_ids
+            }
+            tip_ids = [
+                nid
+                for nid in live_ids
+                if nid not in has_outgoing and nid in self._best_node_path
+            ]
+            for nid in tip_ids:
+                path = self._best_node_path[nid]
+                if all(pid in live_ids for pid in path):
+                    chains.append(tuple(self._nodes[pid].event for pid in path))
+
+        projections: list[MovementProjection] = []
+        for chain in chains:
+            proj = self._compute_projection(chain)
+            if proj is not None:
+                projections.append(proj)
+
+        projections.sort(key=lambda p: (not p.will_reach_target, p.eta_sec))
+        return projections
 
     def _compute_projection(
         self, chain: tuple[MotionEvent, ...]
