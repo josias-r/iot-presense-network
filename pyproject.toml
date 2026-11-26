@@ -7,6 +7,12 @@ authors = [{ name = "josias-r", email = "josias.ribi@gmail.com" }]
 requires-python = ">=3.14"
 dependencies = ["dotenv>=0.9.9", "paho-mqtt>=2.2.0"]
 
+[tool.pyright]
+typeCheckingMode = "strict"
+
+[tool.ruff.lint]
+extend-select = ["I"]
+
 [project.scripts]
 mesh-analyzer = "mesh_activity.analyzer.analyzer:main"
 mesh-sensor = "mesh_activity.nodes.sensor:main"
@@ -16,3 +22,9 @@ mesh-sim = "mesh_activity.sim.scenario:run_demo_simulation"
 [build-system]
 requires = ["uv_build>=0.13.4,<0.14.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pyright>=1.1.414",
+    "ruff>=0.17.6",
+]
