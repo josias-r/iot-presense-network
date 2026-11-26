@@ -1,6 +1,7 @@
 """Configuration settings and topic hierarchy definitions."""
 
 import os
+
 from dotenv import load_dotenv
 
 load_dotenv(override=True)
@@ -10,6 +11,7 @@ MQTT_BROKER_PORT = int(os.getenv("MQTT_BROKER_PORT", "1883"))
 MQTT_KEEPALIVE_SEC = int(os.getenv("MQTT_KEEPALIVE_SEC", "60"))
 
 FOREST_ROOT_TOPIC = os.getenv("FOREST_ROOT_TOPIC", "forest")
+
 
 class Topics:
     """Standardized MQTT topic naming conventions across the project."""
@@ -32,3 +34,8 @@ class Topics:
         return f"{FOREST_ROOT_TOPIC}/sensors/{sensor_id}/motion"
 
     # Warning Sign
+    WARNING_SIGN_STATUS_PATTERN = f"{FOREST_ROOT_TOPIC}/warning_signs/+/status"
+
+    @staticmethod
+    def warning_sign_status(sign_id: str) -> str:
+        return f"{FOREST_ROOT_TOPIC}/warning_signs/{sign_id}/status"
