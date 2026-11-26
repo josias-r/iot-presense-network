@@ -3,7 +3,6 @@
 import math
 import threading
 from dataclasses import dataclass
-from typing import Dict, Optional, Tuple
 
 from mesh_activity.common.geo import (
     EARTH_RADIUS_METERS,
@@ -24,7 +23,7 @@ class MovementProjection:
     speed_mps: float
     bearing_deg: float
     will_reach_target: bool
-    source_events: Tuple[MotionEvent, ...]
+    source_events: tuple[MotionEvent, ...]
 
 
 @dataclass(frozen=True)
@@ -94,9 +93,9 @@ class MovementProjector:
 
         self._lock = threading.Lock()
         self._next_node_id = 0
-        self._nodes: Dict[int, _DAGNode] = {}
-        self._incoming: Dict[int, list[tuple[int, float, float]]] = {}
-        self._best_edge_path: Dict[tuple[int, int], tuple[tuple[int, ...], float]] = {}
+        self._nodes: dict[int, _DAGNode] = {}
+        self._incoming: dict[int, list[tuple[int, float, float]]] = {}
+        self._best_edge_path: dict[tuple[int, int], tuple[tuple[int, ...], float]] = {}
 
     def _prune_expired_locked(self, current_ts: float) -> None:
         expired = {
@@ -173,9 +172,9 @@ class MovementProjector:
 
         return (best_path, best_turn)
 
-    def add_event(self, event: MotionEvent) -> Optional[MovementProjection]:
+    def add_event(self, event: MotionEvent) -> MovementProjection | None:
         """Adds an asynchronous motion event and projects movement if a path is confirmed."""
-        chain: Optional[Tuple[MotionEvent, ...]] = None
+        chain: tuple[MotionEvent, ...] | None = None
 
         with self._lock:
             self._prune_expired_locked(event.timestamp)
@@ -187,9 +186,9 @@ class MovementProjector:
             self._nodes[curr_id] = _DAGNode(node_id=curr_id, event=event)
             self._incoming[curr_id] = []
 
-            best_candidate: Optional[
-                tuple[tuple[int, float, float, float], tuple[int, ...]]
-            ] = None
+            best_candidate: (
+                tuple[tuple[int, float, float, float], tuple[int, ...]] | None
+            ) = None
 
             for prev_id, prev_node in self._nodes.items():
                 if prev_id == curr_id:
@@ -237,8 +236,8 @@ class MovementProjector:
         return self._compute_projection(chain)
 
     def _compute_projection(
-        self, chain: Tuple[MotionEvent, ...]
-    ) -> Optional[MovementProjection]:
+        self, chain: tuple[MotionEvent, ...]
+    ) -> MovementProjection | None:
         ts = [ev.timestamp for ev in chain]
         coords = [self._to_local_xy(ev.location) for ev in chain]
         xs = [c[0] for c in coords]

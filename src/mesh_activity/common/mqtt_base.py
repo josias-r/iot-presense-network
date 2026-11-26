@@ -2,9 +2,10 @@
 
 import json
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, cast
 
 import paho.mqtt.client as mqtt
+from paho.mqtt.enums import CallbackAPIVersion
 
 from mesh_activity.common.config import (
     MQTT_BROKER_HOST,
@@ -21,8 +22,8 @@ class BaseMQTTNode:
     def __init__(
         self,
         client_id: str,
-        lwt_topic: Optional[str] = None,
-        lwt_payload: Optional[Dict[str, Any]] = None,
+        lwt_topic: str | None = None,
+        lwt_payload: dict[str, Any] | None = None,
     ) -> None:
         self.client_id = client_id
         self.lwt_topic = lwt_topic
@@ -30,7 +31,7 @@ class BaseMQTTNode:
 
         # Use modern paho-mqtt API v2
         self.client = mqtt.Client(
-            callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
+            callback_api_version=CallbackAPIVersion.VERSION2,
             client_id=self.client_id,
         )
 
@@ -71,7 +72,7 @@ class BaseMQTTNode:
     def publish_json(
         self,
         topic: str,
-        payload: Dict[str, Any] | str,
+        payload: dict[str, Any] | str,
         qos: int = 1,
         retain: bool = False,
     ) -> None:
@@ -85,37 +86,62 @@ class BaseMQTTNode:
         logger.debug(f"[{self.client_id}] Subscribed to topic: {topic}")
 
     # Internal MQTT Callbacks to be hooked by subclasses
-    def _on_connect_internal(self, client: mqtt.Client, userdata: Any, flags: Any, reason_code: Any, properties: Any) -> None:
+    def _on_connect_internal(
+        self,
+        client: mqtt.Client,
+        userdata: Any,
+        flags: Any,
+        reason_code: Any,
+        properties: Any,
+    ) -> None:
         if reason_code == 0:
             logger.info(f"[{self.client_id}] Connected successfully.")
             if self.lwt_topic:
                 # Announce online state
-                self.publish_json(self.lwt_topic, {"state": "online"}, qos=1, retain=True)
+                self.publish_json(
+                    self.lwt_topic, {"state": "online"}, qos=1, retain=True
+                )
             self.on_connected()
         else:
-            logger.error(f"[{self.client_id}] Connection failed with reason: {reason_code}")
+            logger.error(
+                f"[{self.client_id}] Connection failed with reason: {reason_code}"
+            )
 
-    def _on_disconnect_internal(self, client: mqtt.Client, userdata: Any, flags: Any, reason_code: Any, properties: Any) -> None:
+    def _on_disconnect_internal(
+        self,
+        client: mqtt.Client,
+        userdata: Any,
+        flags: Any,
+        reason_code: Any,
+        properties: Any,
+    ) -> None:
         logger.warning(f"[{self.client_id}] Disconnected (reason: {reason_code})")
         self.on_disconnected()
 
-    def _on_message_internal(self, client: mqtt.Client, userdata: Any, msg: mqtt.MQTTMessage) -> None:
+    def _on_message_internal(
+        self, client: mqtt.Client, userdata: Any, msg: mqtt.MQTTMessage
+    ) -> None:
         try:
             payload_str = msg.payload.decode("utf-8")
             data = json.loads(payload_str)
-            self.on_message_received(msg.topic, data)
-        except Exception as e:
+        except (UnicodeDecodeError, json.JSONDecodeError) as e:
             logger.error(f"Failed to parse incoming message on {msg.topic}: {e}")
+            return
+
+        if not isinstance(data, dict):
+            logger.error(
+                f"Expected JSON object on {msg.topic}, got {type(data).__name__}"
+            )
+            return
+
+        self.on_message_received(msg.topic, cast(dict[str, Any], data))
 
     # Extension hooks for child nodes
     def on_connected(self) -> None:
         """Hook called when connection succeeds."""
-        pass
 
     def on_disconnected(self) -> None:
         """Hook called on disconnect."""
-        pass
 
-    def on_message_received(self, topic: str, payload: Dict[str, Any]) -> None:
+    def on_message_received(self, topic: str, payload: dict[str, Any]) -> None:
         """Hook called when a JSON payload is received."""
-        pass

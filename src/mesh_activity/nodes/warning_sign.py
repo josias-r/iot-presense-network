@@ -2,7 +2,7 @@
 
 import logging
 import time
-from typing import Any, Dict, Optional
+from typing import Any
 
 from mesh_activity.common.config import Topics
 from mesh_activity.common.models import GeoPoint, MotionEvent
@@ -21,7 +21,7 @@ class WarningSignNode(BaseMQTTNode):
         sign_id: str,
         location: GeoPoint,
         warning_radius_meters: float = 250.0,
-        target_location: Optional[GeoPoint] = None,
+        target_location: GeoPoint | None = None,
         target_radius_meters: float = 30.0,
         prediction_horizon_sec: float = 10.0,
         min_hits: int = 2,
@@ -62,7 +62,7 @@ class WarningSignNode(BaseMQTTNode):
             self.warning_radius_meters,
         )
 
-    def on_message_received(self, topic: str, payload: Dict[str, Any]) -> None:
+    def on_message_received(self, topic: str, payload: dict[str, Any]) -> None:
         """Delegates incoming sensor MQTT messages to the local aggregator."""
         self.local_sensors.handle_received_message(topic, payload)
 

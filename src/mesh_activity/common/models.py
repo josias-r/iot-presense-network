@@ -2,8 +2,8 @@
 
 import json
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
-from typing import Any, Dict
+from datetime import UTC, datetime
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -21,15 +21,13 @@ class SensorHeartbeat:
     sensor_id: str
     location: GeoPoint
     battery_pct: float
-    timestamp: float = field(
-        default_factory=lambda: datetime.now(timezone.utc).timestamp()
-    )
+    timestamp: float = field(default_factory=lambda: datetime.now(UTC).timestamp())
 
     def to_json(self) -> str:
         return json.dumps(asdict(self))
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "SensorHeartbeat":
+    def from_dict(cls, data: dict[str, Any]) -> SensorHeartbeat:
         location = GeoPoint(**data["location"])
         return cls(
             sensor_id=data["sensor_id"],
@@ -46,16 +44,14 @@ class MotionEvent:
     event_id: str
     sensor_id: str
     location: GeoPoint
-    timestamp: float = field(
-        default_factory=lambda: datetime.now(timezone.utc).timestamp()
-    )
+    timestamp: float = field(default_factory=lambda: datetime.now(UTC).timestamp())
     confidence: float = 1.0
 
     def to_json(self) -> str:
         return json.dumps(asdict(self))
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "MotionEvent":
+    def from_dict(cls, data: dict[str, Any]) -> MotionEvent:
         location = GeoPoint(**data["location"])
         return cls(
             event_id=data["event_id"],

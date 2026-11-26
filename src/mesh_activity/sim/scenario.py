@@ -7,7 +7,6 @@ from mesh_activity.common.models import GeoPoint
 from mesh_activity.nodes.sensor import SensorNode
 from mesh_activity.nodes.warning_sign import WarningSignNode
 
-
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
@@ -35,9 +34,15 @@ def run_demo_simulation() -> None:
     sign_far.connect()
 
     # 2. Deploy Sensor Nodes along a forest path heading toward km12
-    sensor1 = SensorNode(sensor_id="sensor_01", location=GeoPoint(latitude=47.3760, longitude=8.5410))
-    sensor2 = SensorNode(sensor_id="sensor_02", location=GeoPoint(latitude=47.3768, longitude=8.5418))
-    sensor3 = SensorNode(sensor_id="sensor_03", location=GeoPoint(latitude=47.3775, longitude=8.5425))
+    sensor1 = SensorNode(
+        sensor_id="sensor_01", location=GeoPoint(latitude=47.3760, longitude=8.5410)
+    )
+    sensor2 = SensorNode(
+        sensor_id="sensor_02", location=GeoPoint(latitude=47.3768, longitude=8.5418)
+    )
+    sensor3 = SensorNode(
+        sensor_id="sensor_03", location=GeoPoint(latitude=47.3775, longitude=8.5425)
+    )
 
     sensor1.connect()
     sensor2.connect()

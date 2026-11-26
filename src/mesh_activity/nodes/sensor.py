@@ -46,14 +46,24 @@ def main() -> None:
     import sys
 
     parser = argparse.ArgumentParser(description="Run a Mesh Sensor Node")
-    parser.add_argument("--id", required=True, help="Unique sensor identifier (e.g. sensor_01)")
-    parser.add_argument("--lat", type=float, required=True, help="Latitude coordinate (e.g. 47.3760)")
-    parser.add_argument("--lon", type=float, required=True, help="Longitude coordinate (e.g. 8.5410)")
-    parser.add_argument("--interval", type=float, default=15.0, help="Heartbeat interval in seconds")
+    parser.add_argument(
+        "--id", required=True, help="Unique sensor identifier (e.g. sensor_01)"
+    )
+    parser.add_argument(
+        "--lat", type=float, required=True, help="Latitude coordinate (e.g. 47.3760)"
+    )
+    parser.add_argument(
+        "--lon", type=float, required=True, help="Longitude coordinate (e.g. 8.5410)"
+    )
+    parser.add_argument(
+        "--interval", type=float, default=15.0, help="Heartbeat interval in seconds"
+    )
 
     args = parser.parse_args()
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+    )
     node = SensorNode(
         sensor_id=args.id,
         location=GeoPoint(latitude=args.lat, longitude=args.lon),
@@ -62,7 +72,7 @@ def main() -> None:
     node.connect()
 
     print(f"\n[Sensor {args.id}] Running at ({args.lat}, {args.lon}).")
-    print(f"Press ENTER to trigger a motion detection event, or Ctrl+C to exit.\n")
+    print("Press ENTER to trigger a motion detection event, or Ctrl+C to exit.\n")
 
     try:
         while True:
@@ -77,4 +87,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

@@ -2,8 +2,9 @@
 
 import logging
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Optional
+from typing import Any
 
 from mesh_activity.common.config import FOREST_ROOT_TOPIC, Topics
 from mesh_activity.common.geo import haversine_distance
@@ -21,10 +22,10 @@ class LocalSensorInfo:
     location: GeoPoint
     distance_m: float
     is_online: bool = True
-    battery_pct: Optional[float] = None
-    last_heartbeat_ts: Optional[float] = None
-    last_motion_ts: Optional[float] = None
-    last_motion_event: Optional[MotionEvent] = None
+    battery_pct: float | None = None
+    last_heartbeat_ts: float | None = None
+    last_motion_ts: float | None = None
+    last_motion_event: MotionEvent | None = None
 
 
 class LocalSensorsAggregation:
@@ -35,8 +36,8 @@ class LocalSensorsAggregation:
         node: BaseMQTTNode,
         location: GeoPoint,
         radius_of_interest_m: float,
-        on_motion: Optional[Callable[[MotionEvent, float], None]] = None,
-        on_heartbeat: Optional[Callable[[SensorHeartbeat, float], None]] = None,
+        on_motion: Callable[[MotionEvent, float], None] | None = None,
+        on_heartbeat: Callable[[SensorHeartbeat, float], None] | None = None,
     ) -> None:
         if radius_of_interest_m < 0:
             raise ValueError("radius_of_interest_m must be non-negative")
@@ -47,7 +48,7 @@ class LocalSensorsAggregation:
         self._on_motion = on_motion
         self._on_heartbeat = on_heartbeat
 
-        self._sensors: Dict[str, LocalSensorInfo] = {}
+        self._sensors: dict[str, LocalSensorInfo] = {}
         self._lock = threading.Lock()
         self._sensor_topic_prefix = f"{FOREST_ROOT_TOPIC}/sensors/"
 
@@ -65,12 +66,12 @@ class LocalSensorsAggregation:
         )
 
     @property
-    def sensors(self) -> Dict[str, LocalSensorInfo]:
+    def sensors(self) -> dict[str, LocalSensorInfo]:
         """Returns a shallow snapshot of tracked local sensors."""
         with self._lock:
             return dict(self._sensors)
 
-    def get_online_sensors(self) -> Dict[str, LocalSensorInfo]:
+    def get_online_sensors(self) -> dict[str, LocalSensorInfo]:
         """Returns currently online sensors tracked within the radius."""
         with self._lock:
             return {sid: info for sid, info in self._sensors.items() if info.is_online}
@@ -80,7 +81,7 @@ class LocalSensorsAggregation:
         distance_m = haversine_distance(self.location, point)
         return (distance_m <= self.radius_of_interest_m, distance_m)
 
-    def handle_received_message(self, topic: str, payload: Dict[str, Any]) -> bool:
+    def handle_received_message(self, topic: str, payload: dict[str, Any]) -> bool:
         """Routes incoming sensor MQTT messages to the corresponding handler."""
         if not topic.startswith(self._sensor_topic_prefix):
             return False
@@ -123,7 +124,7 @@ class LocalSensorsAggregation:
             info.is_online = True
         return info
 
-    def _handle_heartbeat(self, payload: Dict[str, Any]) -> None:
+    def _handle_heartbeat(self, payload: dict[str, Any]) -> None:
         try:
             heartbeat = SensorHeartbeat.from_dict(payload)
         except (KeyError, TypeError, ValueError) as exc:
@@ -159,7 +160,7 @@ class LocalSensorsAggregation:
         if self._on_heartbeat is not None:
             self._on_heartbeat(heartbeat, dist_m)
 
-    def _handle_status(self, topic_sensor_id: str, payload: Dict[str, Any]) -> None:
+    def _handle_status(self, topic_sensor_id: str, payload: dict[str, Any]) -> None:
         sensor_id = payload.get("sensor_id") or topic_sensor_id
         state = payload.get("state")
         if state not in ("online", "offline"):
@@ -179,7 +180,7 @@ class LocalSensorsAggregation:
                     state,
                 )
 
-    def _handle_motion(self, payload: Dict[str, Any]) -> None:
+    def _handle_motion(self, payload: dict[str, Any]) -> None:
         try:
             event = MotionEvent.from_dict(payload)
         except (KeyError, TypeError, ValueError) as exc:
