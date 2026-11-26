@@ -60,6 +60,7 @@ class WarningSignNode(BaseMQTTNode):
             target_radius_m=target_radius_meters,
             prediction_horizon_sec=prediction_horizon_sec,
             min_hits=min_hits,
+            known_sensors_provider=self._get_online_sensor_locations,
         )
 
         self.local_sensors = LocalSensorsAggregation(
@@ -79,6 +80,12 @@ class WarningSignNode(BaseMQTTNode):
             port=self.http_port,
             state_provider=self.get_state_snapshot,
         )
+
+    def _get_online_sensor_locations(self) -> list[tuple[str, GeoPoint]]:
+        return [
+            (sid, info.location)
+            for sid, info in self.local_sensors.get_online_sensors().items()
+        ]
 
     def start_http_server(self) -> int:
         """Starts the embedded HTTP map server and returns the bound port."""

@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 FOREST_CENTER = GeoPoint(latitude=47.3780, longitude=8.5430)
 WARNING_RADIUS_M = 180.0
 SIGN_OFFSET_X_M = 130.0
-GRID_STEP_M = 28.0
+GRID_STEP_M = 20.0
 
 
 def _point_from_offset(origin: GeoPoint, east_m: float, north_m: float) -> GeoPoint:
@@ -41,15 +41,15 @@ def _generate_dense_sensor_specs(
 ) -> list[tuple[str, GeoPoint, float]]:
     """Generates a dense jittered sensor array distributed across both sign radii."""
     rng = random.Random(42)
-    east_cols = [float(x) for x in range(-308, 309, int(GRID_STEP_M))]
-    north_rows = [float(y) for y in range(-168, 169, int(GRID_STEP_M))]
+    east_cols = [float(x) for x in range(-300, 301, int(GRID_STEP_M))]
+    north_rows = [float(y) for y in range(-180, 181, int(GRID_STEP_M))]
 
     specs: list[tuple[str, GeoPoint, float]] = []
     idx = 1
     for north_m in north_rows:
         for east_m in east_cols:
-            jitter_e = rng.uniform(-6.0, 6.0)
-            jitter_n = rng.uniform(-6.0, 6.0)
+            jitter_e = rng.uniform(-4.0, 4.0)
+            jitter_n = rng.uniform(-4.0, 4.0)
             pt = _point_from_offset(
                 FOREST_CENTER, east_m + jitter_e, north_m + jitter_n
             )
@@ -159,7 +159,7 @@ class SimulatedAnimal:
     end_xy: tuple[float, float]
     speed_mps: float
     start_delay_sec: float = 0.0
-    trigger_radius_m: float = 20.0
+    trigger_radius_m: float = 14.5
 
     def position_at(self, elapsed_sec: float) -> tuple[float, float] | None:
         """Returns the animal's local (east_m, north_m) position or None if inactive."""
@@ -278,7 +278,7 @@ def run_demo_simulation() -> None:
     sign_east.connect()
 
     sensor_specs = _generate_dense_sensor_specs(west_loc, east_loc, WARNING_RADIUS_M)
-    fleet = SimulatedSensorFleet(specs=sensor_specs, heartbeat_interval_sec=20.0)
+    fleet = SimulatedSensorFleet(specs=sensor_specs, heartbeat_interval_sec=30.0)
     fleet.connect()
 
     sensor_offsets: dict[str, tuple[float, float]] = {
