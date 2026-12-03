@@ -14,7 +14,7 @@ typeCheckingMode = "strict"
 extend-select = ["I"]
 
 [project.scripts]
-mesh-analyzer = "mesh_activity.analyzer.analyzer:main"
+mesh-tracker = "mesh_activity.nodes.movement_tracker:main"
 mesh-sensor = "mesh_activity.nodes.sensor:main"
 mesh-sign = "mesh_activity.nodes.warning_sign:main"
 mesh-sim = "mesh_activity.sim.scenario:run_demo_simulation"

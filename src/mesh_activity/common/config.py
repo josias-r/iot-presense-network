@@ -33,6 +33,20 @@ class Topics:
     def sensor_motion(sensor_id: str) -> str:
         return f"{FOREST_ROOT_TOPIC}/sensors/{sensor_id}/motion"
 
+    # Moving Object Tracks (published by MovementTrackerNode)
+    TRACKS_PATTERN = f"{FOREST_ROOT_TOPIC}/tracks/+"
+
+    @staticmethod
+    def track(track_id: str) -> str:
+        return f"{FOREST_ROOT_TOPIC}/tracks/{track_id}"
+
+    # Movement Tracker
+    TRACKER_STATUS_PATTERN = f"{FOREST_ROOT_TOPIC}/trackers/+/status"
+
+    @staticmethod
+    def tracker_status(tracker_id: str) -> str:
+        return f"{FOREST_ROOT_TOPIC}/trackers/{tracker_id}/status"
+
     # Warning Sign
     WARNING_SIGN_STATUS_PATTERN = f"{FOREST_ROOT_TOPIC}/warning_signs/+/status"
 
