@@ -187,7 +187,6 @@
           <span class="legend-item"><span class="dot" style="background:#ef4444;"></span>Lit Sign / Alerting Track</span>
           <span class="legend-item"><span class="dot" style="background:#22c55e;"></span>Online Sensor</span>
           <span class="legend-item"><span class="dot" style="background:#64748b;"></span>Offline Sensor</span>
-          <span class="legend-item"><span class="dot" style="border:2px solid #f59e0b;background:transparent;"></span>Unconfirmed Hit</span>
           <span class="legend-item"><span class="dot" style="background:#38bdf8;"></span>Moving Object &amp; Prediction</span>
           <span class="legend-item"><span class="dot" style="background:radial-gradient(circle,#f59e0b,rgba(239,68,68,0.15));"></span>Activity Heatmap</span>
         </div>
@@ -301,8 +300,7 @@
       } else {
         banner.classList.remove("alert");
         wText.textContent = "STATUS: ALL WARNING SIGNS CLEAR";
-        const unconfirmed = (state.recent_events || []).length;
-        wDetail.textContent = unconfirmed > 0 ? `${unconfirmed} recent hit(s) in window` : "";
+        wDetail.textContent = "";
       }
 
       document.getElementById("signs-heading").textContent = `Warning Signs (${signs.length})`;
@@ -337,7 +335,7 @@
       );
       const tracksEl = document.getElementById("tracks-list");
       if (tracks.length === 0) {
-        tracksEl.innerHTML = `<div class="row-sub">No confirmed multi-sensor movement (${(state.recent_events || []).length} unconfirmed hit(s)).</div>`;
+        tracksEl.innerHTML = `<div class="row-sub">No confirmed multi-sensor movement yet.</div>`;
       } else {
         tracksEl.innerHTML = tracks.map(tr => {
           const isAlert = alertingTrackIds.has(tr.track_id);
@@ -593,26 +591,8 @@
       }
       canvas.style.cursor = hoveredSensor ? "pointer" : "default";
 
-      // Unconfirmed / isolated hits (outside confirmed tracks)
-      const tracks = latestState.active_tracks || [];
-      const trackEventIds = new Set();
-      for (const tr of tracks) {
-        for (const eid of (tr.source_event_ids || [])) {
-          trackEventIds.add(eid);
-        }
-      }
-      const unconfirmedR = ultraDense ? 4.5 : 6;
-      for (const ev of (latestState.recent_events || [])) {
-        if (trackEventIds.has(ev.event_id)) continue;
-        const [ex, ey] = toPx(ev.x_m, ev.y_m);
-        ctx.strokeStyle = "#f59e0b";
-        ctx.lineWidth = 1.3;
-        ctx.beginPath();
-        ctx.arc(ex, ey, unconfirmedR, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
       // Confirmed moving objects + predicted locations
+      const tracks = latestState.active_tracks || [];
       const alertingTrackIds = new Set(
         signs.filter(s => s.state === "online" && s.warning_active && s.triggering_track_id)
              .map(s => s.triggering_track_id)

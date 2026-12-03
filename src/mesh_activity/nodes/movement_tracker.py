@@ -166,7 +166,7 @@ class MovementTrackerNode(BaseMQTTNode):
                 existing.distance_m = None
 
     def _on_sensor_motion(self, event: MotionEvent, _distance_m: float | None) -> None:
-        """Updates the global Space-Time DAG and publishes confirmed moving tracks."""
+        """Updates the global heatmap peak tracker and publishes confirmed moving tracks."""
         track = self.projector.add_event(event)
         if track is None:
             return
@@ -218,7 +218,6 @@ class MovementTrackerNode(BaseMQTTNode):
             "bearing_deg": track.bearing_deg,
             "hit_count": track.hit_count,
             "path": [self._serialize_point(center, pt) for pt in track.path],
-            "source_event_ids": list(track.source_event_ids),
             "timestamp": track.timestamp,
         }
 
@@ -290,23 +289,6 @@ class MovementTrackerNode(BaseMQTTNode):
             self._serialize_track(center, track)
             for track in self.projector.get_active_tracks()
         ]
-        recent_events: list[dict[str, Any]] = []
-        for ev in self.projector.get_recent_events():
-            ex_m, ey_m = offset_meters(center, ev.location)
-            recent_events.append(
-                {
-                    "event_id": ev.event_id,
-                    "sensor_id": ev.sensor_id,
-                    "location": {
-                        "latitude": ev.location.latitude,
-                        "longitude": ev.location.longitude,
-                    },
-                    "timestamp": ev.timestamp,
-                    "confidence": ev.confidence,
-                    "x_m": ex_m,
-                    "y_m": ey_m,
-                }
-            )
 
         if xs_for_bounds and ys_for_bounds:
             min_x = min(xs_for_bounds)
@@ -342,7 +324,6 @@ class MovementTrackerNode(BaseMQTTNode):
             "warning_signs": signs_payload,
             "active_tracks": active_tracks,
             "sensors": sensors_payload,
-            "recent_events": recent_events,
         }
 
     def stop(self) -> None:

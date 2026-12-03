@@ -38,7 +38,6 @@ class _PeakTrack:
     prev_vy: float = 0.0
     prev_has_velocity: bool = False
     path: list[GeoPoint] = field(default_factory=list[GeoPoint])
-    source_event_ids: list[str] = field(default_factory=list[str])
     distinct_sensors: set[str] = field(default_factory=set[str])
 
 
@@ -61,7 +60,7 @@ class MovementProjector:
     def __init__(
         self,
         prediction_horizon_sec: float = 10.0,
-        max_event_age_sec: float = 45.0,
+        max_event_age_sec: float = 25.0,
         min_hits: int = 2,
         min_speed_mps: float = 0.5,
         max_speed_mps: float = 15.0,
@@ -174,15 +173,13 @@ class MovementProjector:
                 return True
         return False
 
-    def _find_heatmap_peak_locked(
-        self, event: MotionEvent
-    ) -> tuple[GeoPoint, list[str]]:
+    def _find_heatmap_peak_locked(self, event: MotionEvent) -> GeoPoint:
         """Runs local Gaussian Mean-Shift around event to find continuous heatmap peak."""
         window_sec = 2.5 * self.heatmap_tau_sec
         cutoff_m = 3.5 * self.heatmap_sigma_m
         two_sigma_sq = 2.0 * self.heatmap_sigma_m * self.heatmap_sigma_m
 
-        neighbors: list[tuple[MotionEvent, float, float, float]] = []
+        neighbors: list[tuple[float, float, float]] = []
         for te in self._events:
             ev = te.event
             dt = event.timestamp - ev.timestamp
@@ -192,13 +189,13 @@ class MovementProjector:
                 continue
             xi, yi = offset_meters(event.location, ev.location)
             tw = max(0.05, ev.confidence) * math.exp(-dt / self.heatmap_tau_sec)
-            neighbors.append((ev, xi, yi, tw))
+            neighbors.append((xi, yi, tw))
 
         px, py = 0.0, 0.0
         for _ in range(6):
             w_sum = 0.0
             nx, ny = 0.0, 0.0
-            for _ev, xi, yi, tw in neighbors:
+            for xi, yi, tw in neighbors:
                 d_sq = (px - xi) ** 2 + (py - yi) ** 2
                 w = tw * math.exp(-d_sq / two_sigma_sq)
                 w_sum += w
@@ -213,16 +210,7 @@ class MovementProjector:
             if shift < 0.05:
                 break
 
-        peak_loc = _shift_point(event.location, px, py)
-        cluster_radius = 1.8 * self.heatmap_sigma_m
-        cluster_ids = [
-            ev.event_id
-            for ev, xi, yi, _tw in neighbors
-            if math.hypot(px - xi, py - yi) <= cluster_radius
-        ]
-        if event.event_id not in cluster_ids:
-            cluster_ids.append(event.event_id)
-        return (peak_loc, cluster_ids)
+        return _shift_point(event.location, px, py)
 
     def _exceeds_missed_sensors_locked(
         self,
@@ -278,15 +266,6 @@ class MovementProjector:
                     return True
         return False
 
-    def _absorb_event_ids(self, track: _PeakTrack, new_ids: list[str]) -> None:
-        existing = set(track.source_event_ids)
-        for eid in new_ids:
-            if eid not in existing:
-                track.source_event_ids.append(eid)
-                existing.add(eid)
-        if len(track.source_event_ids) > 32:
-            track.source_event_ids = track.source_event_ids[-32:]
-
     def _apply_alpha_beta(
         self,
         prev_loc: GeoPoint,
@@ -310,7 +289,6 @@ class MovementProjector:
         self,
         event: MotionEvent,
         peak_loc: GeoPoint,
-        cluster_ids: list[str],
         now_wall: float,
     ) -> tuple[bool, TrackedObject | None]:
         best_track: _PeakTrack | None = None
@@ -338,7 +316,6 @@ class MovementProjector:
 
         tr = best_track
         tr.distinct_sensors.add(event.sensor_id)
-        self._absorb_event_ids(tr, cluster_ids)
         tr.last_refine_ts = event.timestamp
         tr.last_wall_ts = now_wall
 
@@ -475,7 +452,6 @@ class MovementProjector:
             bearing_deg=bearing_deg,
             hit_count=tr.motion_steps,
             path=list(tr.path),
-            source_event_ids=list(tr.source_event_ids),
             timestamp=tr.last_ts,
         )
 
@@ -492,12 +468,11 @@ class MovementProjector:
                 return None
 
             self._events.append(_TimedEvent(event=event, received_wall_ts=now_wall))
-            peak_loc, cluster_ids = self._find_heatmap_peak_locked(event)
+            peak_loc = self._find_heatmap_peak_locked(event)
 
             refined, refined_obj = self._try_cluster_refinement_locked(
                 event=event,
                 peak_loc=peak_loc,
-                cluster_ids=cluster_ids,
                 now_wall=now_wall,
             )
             if refined:
@@ -518,7 +493,6 @@ class MovementProjector:
                     last_refine_ts=event.timestamp,
                     last_wall_ts=now_wall,
                     path=[peak_loc],
-                    source_event_ids=list(cluster_ids),
                     distinct_sensors={event.sensor_id},
                 )
                 return None
@@ -558,7 +532,6 @@ class MovementProjector:
             matched.last_refine_ts = event.timestamp
             matched.last_wall_ts = now_wall
             matched.distinct_sensors.add(event.sensor_id)
-            self._absorb_event_ids(matched, cluster_ids)
             matched.path.append(new_loc)
             if len(matched.path) > self.max_path_length:
                 matched.path = matched.path[-self.max_path_length :]

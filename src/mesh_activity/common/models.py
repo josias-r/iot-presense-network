@@ -74,7 +74,6 @@ class TrackedObject:
     bearing_deg: float
     hit_count: int
     path: list[GeoPoint]
-    source_event_ids: list[str]
     timestamp: float = field(default_factory=lambda: datetime.now(UTC).timestamp())
 
     def to_json(self) -> str:
@@ -91,7 +90,6 @@ class TrackedObject:
             bearing_deg=float(data["bearing_deg"]),
             hit_count=int(data["hit_count"]),
             path=[GeoPoint(**pt) for pt in data["path"]],
-            source_event_ids=[str(eid) for eid in data.get("source_event_ids", [])],
             timestamp=float(data["timestamp"]),
         )
 
