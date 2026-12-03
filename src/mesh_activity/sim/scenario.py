@@ -1,4 +1,4 @@
-"""Simulation harness: dense forest sensor array, two warning signs, and moving animals."""
+"""Simulation harness: dense forest sensors, 1 tracker node, 2 warning signs, and moving animals."""
 
 import logging
 import math
@@ -12,6 +12,7 @@ from mesh_activity.common.config import Topics
 from mesh_activity.common.geo import haversine_distance, offset_meters, project_point
 from mesh_activity.common.models import GeoPoint, MotionEvent, SensorHeartbeat
 from mesh_activity.common.mqtt_base import BaseMQTTNode
+from mesh_activity.nodes.movement_tracker import MovementTrackerNode
 from mesh_activity.nodes.warning_sign import WarningSignNode
 
 logging.basicConfig(
@@ -21,7 +22,8 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 FOREST_CENTER = GeoPoint(latitude=47.3780, longitude=8.5430)
-WARNING_RADIUS_M = 180.0
+SENSOR_FIELD_RADIUS_M = 180.0
+SIGN_WARNING_RADIUS_M = 70.0
 SIGN_OFFSET_X_M = 130.0
 GRID_STEP_M = 20.0
 
@@ -39,7 +41,7 @@ def _generate_dense_sensor_specs(
     east_loc: GeoPoint,
     radius_m: float,
 ) -> list[tuple[str, GeoPoint, float]]:
-    """Generates a dense jittered sensor array distributed across both sign radii."""
+    """Generates a dense jittered sensor array covering both forest halves."""
     rng = random.Random(42)
     east_cols = [float(x) for x in range(-300, 301, int(GRID_STEP_M))]
     north_rows = [float(y) for y in range(-180, 181, int(GRID_STEP_M))]
@@ -71,7 +73,7 @@ class SimulatedSensorFleet(BaseMQTTNode):
     def __init__(
         self,
         specs: list[tuple[str, GeoPoint, float]],
-        heartbeat_interval_sec: float = 20.0,
+        heartbeat_interval_sec: float = 30.0,
     ) -> None:
         if heartbeat_interval_sec <= 0:
             raise ValueError("heartbeat_interval_sec must be positive")
@@ -250,34 +252,38 @@ def step_animals(
 
 
 def run_demo_simulation() -> None:
-    """Starts a dense sensor mesh, two warning signs, and multi-speed animal waves."""
+    """Starts 1 tracker node (with global web map), 2 warning signs, and 440 sensors."""
     print("\n=== STARTING IOT WILDLIFE MESH SIMULATION ===\n")
 
     west_loc = _point_from_offset(FOREST_CENTER, -SIGN_OFFSET_X_M, 0.0)
     east_loc = _point_from_offset(FOREST_CENTER, SIGN_OFFSET_X_M, 0.0)
 
+    tracker = MovementTrackerNode(
+        tracker_id="forest_main",
+        http_port=8080,
+        prediction_horizon_sec=10.0,
+        min_hits=3,
+    )
     sign_west = WarningSignNode(
         sign_id="sign_road_west",
         location=west_loc,
-        http_port=8081,
-        warning_radius_meters=WARNING_RADIUS_M,
-        target_radius_meters=35.0,
+        warning_radius_meters=SIGN_WARNING_RADIUS_M,
         prediction_horizon_sec=10.0,
-        min_hits=3,
     )
     sign_east = WarningSignNode(
         sign_id="sign_road_east",
         location=east_loc,
-        http_port=8082,
-        warning_radius_meters=WARNING_RADIUS_M,
-        target_radius_meters=35.0,
+        warning_radius_meters=SIGN_WARNING_RADIUS_M,
         prediction_horizon_sec=10.0,
-        min_hits=3,
     )
+
+    tracker.connect()
     sign_west.connect()
     sign_east.connect()
 
-    sensor_specs = _generate_dense_sensor_specs(west_loc, east_loc, WARNING_RADIUS_M)
+    sensor_specs = _generate_dense_sensor_specs(
+        west_loc, east_loc, SENSOR_FIELD_RADIUS_M
+    )
     fleet = SimulatedSensorFleet(specs=sensor_specs, heartbeat_interval_sec=30.0)
     fleet.connect()
 
@@ -289,12 +295,12 @@ def run_demo_simulation() -> None:
     west_count = sum(
         1
         for _, loc, _ in sensor_specs
-        if haversine_distance(west_loc, loc) <= WARNING_RADIUS_M
+        if haversine_distance(west_loc, loc) <= SENSOR_FIELD_RADIUS_M
     )
     east_count = sum(
         1
         for _, loc, _ in sensor_specs
-        if haversine_distance(east_loc, loc) <= WARNING_RADIUS_M
+        if haversine_distance(east_loc, loc) <= SENSOR_FIELD_RADIUS_M
     )
 
     animals = _default_animals()
@@ -302,10 +308,13 @@ def run_demo_simulation() -> None:
 
     print(
         f"Deployed {len(sensor_specs)} sensors "
-        f"(west sign radius: {west_count}, east sign radius: {east_count})."
+        f"(west half: {west_count}, east half: {east_count})."
     )
-    print(f"Live map (West): http://127.0.0.1:{sign_west.http_port}/")
-    print(f"Live map (East): http://127.0.0.1:{sign_east.http_port}/")
+    print(f"Global live map: http://127.0.0.1:{tracker.http_port}/")
+    print(
+        f"Warning signs (radius {SIGN_WARNING_RADIUS_M:.0f}m): "
+        f"sign_road_west, sign_road_east"
+    )
     print("Simulated animals:")
     for animal in animals:
         print(
@@ -359,6 +368,7 @@ def run_demo_simulation() -> None:
         fleet.stop()
         sign_west.stop()
         sign_east.stop()
+        tracker.stop()
         print("Simulation ended cleanly.")
 
 
