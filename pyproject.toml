@@ -17,6 +17,8 @@ extend-select = ["I"]
 mesh-tracker = "mesh_activity.nodes.movement_tracker:main"
 mesh-sensor = "mesh_activity.nodes.sensor:main"
 mesh-sign = "mesh_activity.nodes.warning_sign:main"
+mesh-pir-sensor = "mesh_activity.hardware.pir_sensor:main"
+mesh-led-sign = "mesh_activity.hardware.led_warning_sign:main"
 mesh-sim = "mesh_activity.sim.scenario:run_demo_simulation"
 
 [build-system]

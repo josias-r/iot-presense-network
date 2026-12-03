@@ -127,6 +127,9 @@ class WarningSignNode(BaseMQTTNode):
         closest_dist = math.hypot(px + vx * eta, py + vy * eta)
         return (closest_dist <= self.warning_radius_meters, eta, closest_dist)
 
+    def on_warning_state_changed(self, active: bool) -> None:
+        """Hook invoked when the warning state transitions between active and idle."""
+
     def _cancel_timer_locked(self) -> int:
         self._timer_generation += 1
         if self._clear_timer is not None:
@@ -148,6 +151,7 @@ class WarningSignNode(BaseMQTTNode):
 
         hold_sec = max(eta_sec + 2.0, self.warning_hold_sec)
         with self._lock:
+            was_active = self.is_warning_active
             self.is_warning_active = True
             self._triggering_track_id = track.track_id
             self._eta_sec = eta_sec
@@ -159,6 +163,9 @@ class WarningSignNode(BaseMQTTNode):
             timer.daemon = True
             self._clear_timer = timer
             timer.start()
+
+        if not was_active:
+            self.on_warning_state_changed(True)
 
         logger.warning(
             "[%s] ALERT LIT UP for %s (closest=%.1fm, eta=%.1fs, hold=%.1fs).",
@@ -174,11 +181,15 @@ class WarningSignNode(BaseMQTTNode):
         with self._lock:
             if generation != self._timer_generation:
                 return
+            was_active = self.is_warning_active
             self.is_warning_active = False
             self._triggering_track_id = None
             self._eta_sec = None
             self._distance_m = None
             self._clear_timer = None
+
+        if was_active:
+            self.on_warning_state_changed(False)
 
         logger.info("[%s] Warning cleared. Returning to IDLE.", self.sign_id)
         self._publish_status(state="online")
@@ -187,10 +198,13 @@ class WarningSignNode(BaseMQTTNode):
         """Cancels timers and disconnects from the MQTT broker."""
         with self._lock:
             self._cancel_timer_locked()
+            was_active = self.is_warning_active
             self.is_warning_active = False
             self._triggering_track_id = None
             self._eta_sec = None
             self._distance_m = None
+        if was_active:
+            self.on_warning_state_changed(False)
         self.disconnect()
 
 
