@@ -1,4 +1,4 @@
-"""Multi-sensor kinematic movement projection using a sliding-window space-time DAG."""
+"""Global multi-sensor kinematic tracker using a sliding-window space-time DAG."""
 
 import math
 import threading
@@ -12,20 +12,7 @@ from mesh_activity.common.geo import (
     offset_meters,
     project_point,
 )
-from mesh_activity.common.models import GeoPoint, MotionEvent
-
-
-@dataclass(frozen=True)
-class MovementProjection:
-    """Projected movement vector and Closest Point of Approach relative to a target."""
-
-    projected_point: GeoPoint
-    distance_to_target_m: float
-    eta_sec: float
-    speed_mps: float
-    bearing_deg: float
-    will_reach_target: bool
-    source_events: tuple[MotionEvent, ...]
+from mesh_activity.common.models import GeoPoint, MotionEvent, TrackedObject
 
 
 @dataclass(frozen=True)
@@ -41,12 +28,10 @@ def _angular_diff_deg(b1: float, b2: float) -> float:
 
 
 class MovementProjector:
-    """Tracks asynchronous sensor motion events and projects multi-hit trajectories."""
+    """Tracks asynchronous sensor motion events globally and outputs TrackedObjects."""
 
     def __init__(
         self,
-        target_location: GeoPoint,
-        target_radius_m: float = 30.0,
         prediction_horizon_sec: float = 10.0,
         max_event_age_sec: float = 15.0,
         min_hits: int = 2,
@@ -65,8 +50,6 @@ class MovementProjector:
         max_missed_sensors: int = 1,
         known_sensors_provider: Callable[[], list[tuple[str, GeoPoint]]] | None = None,
     ) -> None:
-        if target_radius_m < 0:
-            raise ValueError("target_radius_m must be non-negative")
         if prediction_horizon_sec <= 0:
             raise ValueError("prediction_horizon_sec must be positive")
         if max_event_age_sec <= 0:
@@ -104,8 +87,6 @@ class MovementProjector:
         if max_missed_sensors < 0:
             raise ValueError("max_missed_sensors must be non-negative")
 
-        self.target_location = target_location
-        self.target_radius_m = target_radius_m
         self.prediction_horizon_sec = prediction_horizon_sec
         self.max_event_age_sec = max_event_age_sec
         self.min_hits = min_hits
@@ -126,6 +107,7 @@ class MovementProjector:
 
         self._lock = threading.Lock()
         self._next_node_id = 0
+        self._next_track_num = 1
         self._nodes: dict[int, _DAGNode] = {}
         # Incoming edges per node: (prev_id, dt_sec, dist_m, bearing_deg, speed_mps)
         self._incoming: dict[int, list[tuple[int, float, float, float, float]]] = {}
@@ -133,6 +115,7 @@ class MovementProjector:
         self._best_edge_path: dict[tuple[int, int], tuple[tuple[int, ...], float]] = {}
         # Winning confirmed path ending at node_id: (node_id_path, cumulative_penalty)
         self._best_node_path: dict[int, tuple[tuple[int, ...], float]] = {}
+        self._node_track_id: dict[int, str] = {}
 
     def _prune_expired_locked(self, current_ts: float) -> None:
         expired = {
@@ -146,6 +129,7 @@ class MovementProjector:
         for nid in expired:
             self._nodes.pop(nid, None)
             self._incoming.pop(nid, None)
+            self._node_track_id.pop(nid, None)
 
         for nid, edges in self._incoming.items():
             self._incoming[nid] = [edge for edge in edges if edge[0] not in expired]
@@ -166,10 +150,6 @@ class MovementProjector:
         for nid in stale_node_keys:
             self._best_node_path.pop(nid, None)
 
-    def _to_local_xy(self, point: GeoPoint) -> tuple[float, float]:
-        """Converts geographic coordinates to local (east_m, north_m) around target."""
-        return offset_meters(self.target_location, point)
-
     def _is_refractory_or_duplicate_locked(self, event: MotionEvent) -> bool:
         for node in self._nodes.values():
             if node.event.sensor_id != event.sensor_id:
@@ -185,16 +165,13 @@ class MovementProjector:
         prev_ev: MotionEvent,
         curr_ev: MotionEvent,
         dist_m: float,
-        known_sensors_xy: list[tuple[str, float, float]],
+        known_sensors: list[tuple[str, GeoPoint]],
     ) -> bool:
         """Vetoes jumps across intermediate sensors that remained silent."""
-        if not known_sensors_xy or dist_m <= 35.0:
+        if not known_sensors or dist_m <= 35.0:
             return False
 
-        ax, ay = self._to_local_xy(prev_ev.location)
-        bx, by = self._to_local_xy(curr_ev.location)
-        dx = bx - ax
-        dy = by - ay
+        dx, dy = offset_meters(prev_ev.location, curr_ev.location)
         len_sq = dx * dx + dy * dy
         if len_sq <= 0.0:
             return False
@@ -207,15 +184,24 @@ class MovementProjector:
             if t_min <= node.event.timestamp <= t_max
         }
 
+        origin_lat = prev_ev.location.latitude
+        origin_lon = prev_ev.location.longitude
         missed = 0
-        for sid, sx, sy in known_sensors_xy:
+        for sid, loc in known_sensors:
             if sid == prev_ev.sensor_id or sid == curr_ev.sensor_id:
                 continue
-            u = ((sx - ax) * dx + (sy - ay) * dy) / len_sq
+            if (
+                abs(loc.latitude - origin_lat) > 0.002
+                or abs(loc.longitude - origin_lon) > 0.003
+            ):
+                continue
+
+            sx, sy = offset_meters(prev_ev.location, loc)
+            u = (sx * dx + sy * dy) / len_sq
             if u <= 0.15 or u >= 0.85:
                 continue
-            proj_x = ax + u * dx
-            proj_y = ay + u * dy
+            proj_x = u * dx
+            proj_y = u * dy
             if (
                 math.hypot(sx - proj_x, sy - proj_y) <= self.corridor_half_width_m
                 and sid not in fired_in_window
@@ -264,15 +250,27 @@ class MovementProjector:
 
         return (best_path, best_penalty)
 
-    def add_event(self, event: MotionEvent) -> MovementProjection | None:
-        """Adds an asynchronous motion event and projects movement if a path is confirmed."""
-        known_sensors_xy: list[tuple[str, float, float]] = []
-        if self._known_sensors_provider is not None:
-            known_sensors_xy = [
-                (sid, *self._to_local_xy(loc))
-                for sid, loc in self._known_sensors_provider()
-            ]
+    def _assign_track_id_locked(
+        self, curr_id: int, winning_ids: tuple[int, ...]
+    ) -> str:
+        for prev_nid in reversed(winning_ids[:-1]):
+            existing = self._node_track_id.get(prev_nid)
+            if existing is not None:
+                self._node_track_id[curr_id] = existing
+                return existing
 
+        track_id = f"track_{self._next_track_num:03d}"
+        self._next_track_num += 1
+        self._node_track_id[curr_id] = track_id
+        return track_id
+
+    def add_event(self, event: MotionEvent) -> TrackedObject | None:
+        """Adds an asynchronous motion event and returns an updated TrackedObject if confirmed."""
+        known_sensors: list[tuple[str, GeoPoint]] = []
+        if self._known_sensors_provider is not None:
+            known_sensors = self._known_sensors_provider()
+
+        track_id: str | None = None
         chain: tuple[MotionEvent, ...] | None = None
 
         with self._lock:
@@ -310,7 +308,7 @@ class MovementProjector:
                 if dist > self.max_speed_mps * dt + self.sensor_spacing_tolerance_m:
                     continue
                 if self._exceeds_missed_sensors_locked(
-                    prev_ev, event, dist, known_sensors_xy
+                    prev_ev, event, dist, known_sensors
                 ):
                     continue
 
@@ -340,9 +338,10 @@ class MovementProjector:
 
             winning_penalty = -best_candidate[0][1]
             self._best_node_path[curr_id] = (winning_ids, winning_penalty)
+            track_id = self._assign_track_id_locked(curr_id, winning_ids)
             chain = tuple(self._nodes[nid].event for nid in winning_ids)
 
-        return self._compute_projection(chain)
+        return self._build_track(track_id, chain)
 
     def get_recent_events(self) -> list[MotionEvent]:
         """Returns recent motion events currently retained in the sliding window."""
@@ -356,10 +355,10 @@ class MovementProjector:
             live_nodes.sort(key=lambda node: node.event.timestamp)
             return [node.event for node in live_nodes]
 
-    def get_active_projections(self) -> list[MovementProjection]:
-        """Returns non-overlapping active confirmed trajectories ordered by urgency."""
+    def get_active_tracks(self) -> list[TrackedObject]:
+        """Returns non-overlapping active confirmed moving objects."""
         now_wall = time.time()
-        selected_chains: list[tuple[MotionEvent, ...]] = []
+        selected: list[tuple[str, tuple[MotionEvent, ...]]] = []
 
         with self._lock:
             live_ids = {
@@ -388,26 +387,28 @@ class MovementProjector:
             )
 
             claimed_nodes: set[int] = set()
-            for _nid, path, _pen in candidate_tips:
+            for nid, path, _pen in candidate_tips:
                 if any(pid in claimed_nodes for pid in path):
                     continue
                 claimed_nodes.update(path)
-                selected_chains.append(tuple(self._nodes[pid].event for pid in path))
+                tid = self._node_track_id.get(nid, f"track_tip_{nid}")
+                selected.append((tid, tuple(self._nodes[pid].event for pid in path)))
 
-        projections: list[MovementProjection] = []
-        for chain in selected_chains:
-            proj = self._compute_projection(chain)
-            if proj is not None:
-                projections.append(proj)
+        tracks: list[TrackedObject] = []
+        for tid, chain in selected:
+            track = self._build_track(tid, chain)
+            if track is not None:
+                tracks.append(track)
 
-        projections.sort(key=lambda p: (not p.will_reach_target, p.eta_sec))
-        return projections
+        tracks.sort(key=lambda tr: tr.timestamp, reverse=True)
+        return tracks
 
-    def _compute_projection(
-        self, chain: tuple[MotionEvent, ...]
-    ) -> MovementProjection | None:
+    def _build_track(
+        self, track_id: str, chain: tuple[MotionEvent, ...]
+    ) -> TrackedObject | None:
+        origin = chain[0].location
         ts = [ev.timestamp for ev in chain]
-        coords = [self._to_local_xy(ev.location) for ev in chain]
+        coords = [offset_meters(origin, ev.location) for ev in chain]
         xs = [c[0] for c in coords]
         ys = [c[1] for c in coords]
 
@@ -432,36 +433,22 @@ class MovementProjector:
             return None
 
         bearing_deg = (math.degrees(math.atan2(vx, vy)) + 360.0) % 360.0
-        px, py = xs[-1], ys[-1]
-        v_sq = vx * vx + vy * vy
-        t_cpa_unclamped = -(px * vx + py * vy) / v_sq
-
         latest_event = chain[-1]
-        if t_cpa_unclamped < 0:
-            return MovementProjection(
-                projected_point=latest_event.location,
-                distance_to_target_m=math.hypot(px, py),
-                eta_sec=0.0,
-                speed_mps=speed_mps,
-                bearing_deg=bearing_deg,
-                will_reach_target=False,
-                source_events=chain,
-            )
-
-        eta_sec = min(t_cpa_unclamped, self.prediction_horizon_sec)
-        proj_x = px + vx * eta_sec
-        proj_y = py + vy * eta_sec
-        distance_to_target_m = math.hypot(proj_x, proj_y)
-        projected_point = project_point(
-            latest_event.location, bearing_deg, speed_mps * eta_sec
+        predicted_location = project_point(
+            latest_event.location,
+            bearing_deg,
+            speed_mps * self.prediction_horizon_sec,
         )
 
-        return MovementProjection(
-            projected_point=projected_point,
-            distance_to_target_m=distance_to_target_m,
-            eta_sec=eta_sec,
+        return TrackedObject(
+            track_id=track_id,
+            current_location=latest_event.location,
+            predicted_location=predicted_location,
+            prediction_horizon_sec=self.prediction_horizon_sec,
             speed_mps=speed_mps,
             bearing_deg=bearing_deg,
-            will_reach_target=distance_to_target_m <= self.target_radius_m,
-            source_events=chain,
+            hit_count=len(chain),
+            path=[ev.location for ev in chain],
+            source_event_ids=[ev.event_id for ev in chain],
+            timestamp=latest_event.timestamp,
         )

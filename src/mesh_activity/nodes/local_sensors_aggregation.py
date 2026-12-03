@@ -1,4 +1,4 @@
-"""Base abstraction for aggregating multiple sensors in a local area defined by radius."""
+"""Base abstraction for aggregating multiple sensors globally or within a local radius."""
 
 import logging
 import threading
@@ -16,11 +16,11 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class LocalSensorInfo:
-    """Latest known state and telemetry for a sensor within the local radius."""
+    """Latest known state and telemetry for a tracked sensor."""
 
     sensor_id: str
     location: GeoPoint
-    distance_m: float
+    distance_m: float | None = None
     is_online: bool = True
     battery_pct: float | None = None
     last_heartbeat_ts: float | None = None
@@ -29,18 +29,23 @@ class LocalSensorInfo:
 
 
 class LocalSensorsAggregation:
-    """Subscribes to sensor MQTT channels and filters/aggregates sensors within a radius."""
+    """Subscribes to sensor MQTT channels and filters/aggregates sensors."""
 
     def __init__(
         self,
         node: BaseMQTTNode,
-        location: GeoPoint,
-        radius_of_interest_m: float,
-        on_motion: Callable[[MotionEvent, float], None] | None = None,
-        on_heartbeat: Callable[[SensorHeartbeat, float], None] | None = None,
+        location: GeoPoint | None = None,
+        radius_of_interest_m: float | None = None,
+        on_motion: Callable[[MotionEvent, float | None], None] | None = None,
+        on_heartbeat: Callable[[SensorHeartbeat, float | None], None] | None = None,
     ) -> None:
-        if radius_of_interest_m < 0:
-            raise ValueError("radius_of_interest_m must be non-negative")
+        if radius_of_interest_m is not None:
+            if radius_of_interest_m < 0:
+                raise ValueError("radius_of_interest_m must be non-negative")
+            if location is None:
+                raise ValueError(
+                    "location must be provided when radius_of_interest_m is set"
+                )
 
         self.node = node
         self.location = location
@@ -57,27 +62,35 @@ class LocalSensorsAggregation:
         self.node.subscribe(Topics.SENSOR_HEARTBEAT_PATTERN, qos=0)
         self.node.subscribe(Topics.SENSOR_MOTION_PATTERN, qos=1)
         self.node.subscribe(Topics.SENSOR_STATUS_PATTERN, qos=1)
-        logger.info(
-            "Node [%s] subscribed to sensor channels around (%.6f, %.6f) within %.1fm.",
-            self.node.client_id,
-            self.location.latitude,
-            self.location.longitude,
-            self.radius_of_interest_m,
-        )
+        if self.location is not None and self.radius_of_interest_m is not None:
+            logger.info(
+                "Node [%s] subscribed to sensor channels around (%.6f, %.6f) within %.1fm.",
+                self.node.client_id,
+                self.location.latitude,
+                self.location.longitude,
+                self.radius_of_interest_m,
+            )
+        else:
+            logger.info(
+                "Node [%s] subscribed globally to all sensor channels.",
+                self.node.client_id,
+            )
 
     @property
     def sensors(self) -> dict[str, LocalSensorInfo]:
-        """Returns a shallow snapshot of tracked local sensors."""
+        """Returns a shallow snapshot of tracked sensors."""
         with self._lock:
             return dict(self._sensors)
 
     def get_online_sensors(self) -> dict[str, LocalSensorInfo]:
-        """Returns currently online sensors tracked within the radius."""
+        """Returns currently online tracked sensors."""
         with self._lock:
             return {sid: info for sid, info in self._sensors.items() if info.is_online}
 
-    def is_within_radius(self, point: GeoPoint) -> tuple[bool, float]:
-        """Checks whether a geographic point is within the configured radius."""
+    def is_within_radius(self, point: GeoPoint) -> tuple[bool, float | None]:
+        """Checks whether a geographic point is within the configured radius (or global)."""
+        if self.location is None or self.radius_of_interest_m is None:
+            return (True, None)
         distance_m = haversine_distance(self.location, point)
         return (distance_m <= self.radius_of_interest_m, distance_m)
 
@@ -107,7 +120,7 @@ class LocalSensorsAggregation:
         return False
 
     def _upsert_sensor_locked(
-        self, sensor_id: str, location: GeoPoint, distance_m: float
+        self, sensor_id: str, location: GeoPoint, distance_m: float | None
     ) -> LocalSensorInfo:
         info = self._sensors.get(sensor_id)
         if info is None:
@@ -144,8 +157,8 @@ class LocalSensorsAggregation:
                         "[%s] Removed sensor [%s] (moved outside radius: %.1fm > %.1fm).",
                         self.node.client_id,
                         heartbeat.sensor_id,
-                        dist_m,
-                        self.radius_of_interest_m,
+                        dist_m or 0.0,
+                        self.radius_of_interest_m or 0.0,
                     )
                 return
 
@@ -174,7 +187,7 @@ class LocalSensorsAggregation:
             if info.is_online != is_online:
                 info.is_online = is_online
                 logger.info(
-                    "[%s] Local sensor [%s] status changed to %s.",
+                    "[%s] Sensor [%s] status changed to %s.",
                     self.node.client_id,
                     sensor_id,
                     state,
@@ -198,8 +211,8 @@ class LocalSensorsAggregation:
                 self.node.client_id,
                 event.event_id,
                 event.sensor_id,
-                dist_m,
-                self.radius_of_interest_m,
+                dist_m or 0.0,
+                self.radius_of_interest_m or 0.0,
             )
             return
 
@@ -212,13 +225,21 @@ class LocalSensorsAggregation:
             info.last_motion_ts = event.timestamp
             info.last_motion_event = event
 
-        logger.info(
-            "[%s] Local motion event [%s] from sensor [%s] at %.1fm.",
-            self.node.client_id,
-            event.event_id,
-            event.sensor_id,
-            dist_m,
-        )
+        if dist_m is not None:
+            logger.info(
+                "[%s] Local motion event [%s] from sensor [%s] at %.1fm.",
+                self.node.client_id,
+                event.event_id,
+                event.sensor_id,
+                dist_m,
+            )
+        else:
+            logger.info(
+                "[%s] Motion event [%s] from sensor [%s].",
+                self.node.client_id,
+                event.event_id,
+                event.sensor_id,
+            )
 
         if self._on_motion is not None:
             self._on_motion(event, dist_m)
