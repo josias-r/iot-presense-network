@@ -1,5 +1,7 @@
 """Domain data models and message schemas for the IoT Wildlife Mesh system."""
 
+from __future__ import annotations
+
 import json
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime

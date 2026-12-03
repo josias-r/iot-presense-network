@@ -1,7 +1,7 @@
 # Project Agent Guidelines
 
 ## Environment & Package Management
-- This Python (`>=3.14`) project is managed with **`uv`**.
+- This Python (`>=3.11`) project is managed with **`uv`**.
 - Run commands, scripts, and dev tools via `uv run ...` (e.g., `uv run mesh-sign --help`, `uv run python ...`).
 
 ## Linting, Formatting & Type Checking
