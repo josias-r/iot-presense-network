@@ -23,7 +23,7 @@ class WarningSignNode(BaseMQTTNode):
         location: GeoPoint,
         warning_radius_meters: float = 80.0,
         prediction_horizon_sec: float = 10.0,
-        warning_hold_sec: float = 4.0,
+        warning_hold_sec: float = 10.0,
     ) -> None:
         if warning_radius_meters <= 0:
             raise ValueError("warning_radius_meters must be positive")

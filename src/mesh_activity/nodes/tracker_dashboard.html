@@ -189,6 +189,7 @@
           <span class="legend-item"><span class="dot" style="background:#64748b;"></span>Offline Sensor</span>
           <span class="legend-item"><span class="dot" style="border:2px solid #f59e0b;background:transparent;"></span>Unconfirmed Hit</span>
           <span class="legend-item"><span class="dot" style="background:#38bdf8;"></span>Moving Object &amp; Prediction</span>
+          <span class="legend-item"><span class="dot" style="background:radial-gradient(circle,#f59e0b,rgba(239,68,68,0.15));"></span>Activity Heatmap</span>
         </div>
       </div>
 
@@ -217,10 +218,12 @@
 
   <script>
     const WAVE_DURATION_MS = 2200;
+    const HEAT_DURATION_MS = 5000;
     const canvas = document.getElementById("radar");
     const ctx = canvas.getContext("2d");
     const sensorLastMotionTs = new Map();
     let activeWaves = [];
+    let activeHeatBlobs = [];
     let hasInitializedWaves = false;
     let latestState = null;
     let inFlight = false;
@@ -250,10 +253,16 @@
         sensorLastMotionTs.set(sen.sensor_id, sen.last_motion_ts);
         if (isNew) {
           const ageSec = Math.min(0.35, Math.max(0, state.timestamp - sen.last_motion_ts));
+          const startPerfMs = nowPerf - ageSec * 1000;
           activeWaves.push({
             x_m: sen.x_m,
             y_m: sen.y_m,
-            startPerfMs: nowPerf - ageSec * 1000,
+            startPerfMs,
+          });
+          activeHeatBlobs.push({
+            x_m: sen.x_m,
+            y_m: sen.y_m,
+            startPerfMs,
           });
         }
       }
@@ -342,7 +351,8 @@
                 ${badge}
               </div>
               <div class="row-sub">
-                Speed ${fmtNum(tr.speed_mps)} m/s · Heading ${fmtNum(tr.bearing_deg, 0)}° ·
+                Speed ${fmtNum(tr.speed_mps)} m/s (${fmtNum(tr.speed_mps * 3.6, 0)} km/h) ·
+                Heading ${fmtNum(tr.bearing_deg, 0)}° ·
                 Horizon ${fmtNum(tr.prediction_horizon_sec, 0)}s
               </div>
             </div>`;
@@ -507,6 +517,28 @@
         ctx.restore();
       }
 
+      // Decaying 2D heatmap glow underneath sensors and tracks
+      activeHeatBlobs = activeHeatBlobs.filter((blob) => nowMs - blob.startPerfMs < HEAT_DURATION_MS);
+      if (activeHeatBlobs.length > 0) {
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        const heatR = Math.max(10, 26 * scale);
+        for (const blob of activeHeatBlobs) {
+          const p = Math.min(1, Math.max(0, (nowMs - blob.startPerfMs) / HEAT_DURATION_MS));
+          const [bx, by] = toPx(blob.x_m, blob.y_m);
+          const intensity = Math.pow(1 - p, 1.4) * 0.22;
+          const grad = ctx.createRadialGradient(bx, by, 0, bx, by, heatR);
+          grad.addColorStop(0, `rgba(245, 158, 11, ${intensity.toFixed(3)})`);
+          grad.addColorStop(0.55, `rgba(239, 68, 68, ${(intensity * 0.45).toFixed(3)})`);
+          grad.addColorStop(1, "rgba(239, 68, 68, 0)");
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(bx, by, heatR, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
       // Sensors + smooth 60-120fps waves
       const sensorsList = latestState.sensors || [];
       const ultraDense = sensorsList.length > 150;
@@ -641,7 +673,11 @@
         ctx.fillStyle = color;
         ctx.font = "bold 11px sans-serif";
         ctx.textAlign = "left";
-        ctx.fillText(`${tr.track_id} (${fmtNum(tr.speed_mps)} m/s)`, px + 8, py - 6);
+        ctx.fillText(
+          `${tr.track_id} (${fmtNum(tr.speed_mps)} m/s · ${fmtNum(tr.speed_mps * 3.6, 0)} km/h)`,
+          px + 8,
+          py - 6
+        );
         ctx.restore();
       }
 

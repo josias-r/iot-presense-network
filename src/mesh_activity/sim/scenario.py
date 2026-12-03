@@ -154,75 +154,82 @@ class SimulatedSensorFleet(BaseMQTTNode):
 
 @dataclass(frozen=True)
 class SimulatedAnimal:
-    """Represents an animal moving linearly across the forest at a fixed speed."""
+    """Represents an animal moving linearly across the forest on a looping cycle."""
 
     name: str
     start_xy: tuple[float, float]
     end_xy: tuple[float, float]
     speed_mps: float
     start_delay_sec: float = 0.0
+    respawn_pause_sec: float = 10.0
     trigger_radius_m: float = 14.5
 
-    def position_at(self, elapsed_sec: float) -> tuple[float, float] | None:
-        """Returns the animal's local (east_m, north_m) position or None if inactive."""
-        if elapsed_sec < self.start_delay_sec:
-            return None
-        dx = self.end_xy[0] - self.start_xy[0]
-        dy = self.end_xy[1] - self.start_xy[1]
-        total_dist = math.hypot(dx, dy)
-        if total_dist <= 0.0:
-            return None
-        traveled = (elapsed_sec - self.start_delay_sec) * self.speed_mps
-        if traveled > total_dist:
-            return None
-        frac = traveled / total_dist
-        return (self.start_xy[0] + dx * frac, self.start_xy[1] + dy * frac)
-
     @property
-    def finish_elapsed_sec(self) -> float:
-        """Total wave seconds until this animal finishes crossing."""
+    def crossing_duration_sec(self) -> float:
         total_dist = math.hypot(
             self.end_xy[0] - self.start_xy[0], self.end_xy[1] - self.start_xy[1]
         )
-        return self.start_delay_sec + (total_dist / self.speed_mps)
+        return total_dist / self.speed_mps
+
+    def position_in_cycle(self, sim_clock: float) -> tuple[float, float] | None:
+        """Returns the animal's local (east_m, north_m) position on its repeating cycle."""
+        if sim_clock < self.start_delay_sec:
+            return None
+
+        cycle_sec = self.crossing_duration_sec + self.respawn_pause_sec
+        local_t = (sim_clock - self.start_delay_sec) % cycle_sec
+        crossing_sec = self.crossing_duration_sec
+        if local_t > crossing_sec or crossing_sec <= 0.0:
+            return None
+
+        frac = local_t / crossing_sec
+        return (
+            self.start_xy[0] + (self.end_xy[0] - self.start_xy[0]) * frac,
+            self.start_xy[1] + (self.end_xy[1] - self.start_xy[1]) * frac,
+        )
 
 
 def _default_animals() -> list[SimulatedAnimal]:
     return [
         SimulatedAnimal(
-            name="fast_deer_west",
+            name="walking_boar_east",
+            start_xy=(230.0, -110.0),
+            end_xy=(40.0, 100.0),
+            speed_mps=1.8,
+            start_delay_sec=1.0,
+            respawn_pause_sec=8.0,
+        ),
+        SimulatedAnimal(
+            name="trotting_fox_north",
+            start_xy=(-240.0, 115.0),
+            end_xy=(240.0, 115.0),
+            speed_mps=3.5,
+            start_delay_sec=2.0,
+            respawn_pause_sec=10.0,
+        ),
+        SimulatedAnimal(
+            name="trotting_wolf_east",
+            start_xy=(245.0, 115.0),
+            end_xy=(15.0, -115.0),
+            speed_mps=4.8,
+            start_delay_sec=5.0,
+            respawn_pause_sec=10.0,
+        ),
+        SimulatedAnimal(
+            name="running_deer_west",
             start_xy=(-245.0, -135.0),
             end_xy=(-30.0, 125.0),
-            speed_mps=14.0,
+            speed_mps=7.5,
             start_delay_sec=0.5,
+            respawn_pause_sec=9.0,
         ),
         SimulatedAnimal(
-            name="slow_boar_east",
-            start_xy=(250.0, -130.0),
-            end_xy=(20.0, 125.0),
-            speed_mps=5.5,
-            start_delay_sec=1.5,
-        ),
-        SimulatedAnimal(
-            name="passing_fox_north",
-            start_xy=(-250.0, 115.0),
-            end_xy=(250.0, 115.0),
-            speed_mps=9.5,
-            start_delay_sec=3.0,
-        ),
-        SimulatedAnimal(
-            name="brisk_wolf_east",
-            start_xy=(250.0, 120.0),
-            end_xy=(15.0, -120.0),
-            speed_mps=12.0,
-            start_delay_sec=6.0,
-        ),
-        SimulatedAnimal(
-            name="fast_stag_crossing",
+            name="sprinting_stag_crossing",
             start_xy=(25.0, -135.0),
             end_xy=(-250.0, 115.0),
-            speed_mps=18.0,
-            start_delay_sec=9.0,
+            speed_mps=11.5,
+            start_delay_sec=8.0,
+            respawn_pause_sec=12.0,
         ),
     ]
 
@@ -230,24 +237,34 @@ def _default_animals() -> list[SimulatedAnimal]:
 def step_animals(
     animals: list[SimulatedAnimal],
     sensor_offsets: dict[str, tuple[float, float]],
-    elapsed_sec: float,
-    now_sec: float,
+    sim_clock: float,
     last_triggered: dict[str, float],
-    cooldown_sec: float = 3.0,
+    inside_sensors: dict[str, set[str]],
+    cooldown_sec: float = 2.5,
 ) -> list[tuple[str, str]]:
-    """Advances animals and returns (animal_name, sensor_id) pairs triggered now."""
+    """Triggers sensors only upon animal entry into a sensor footprint."""
     triggers: list[tuple[str, str]] = []
     for animal in animals:
-        pos = animal.position_at(elapsed_sec)
+        currently_inside = inside_sensors.setdefault(animal.name, set())
+        pos = animal.position_in_cycle(sim_clock)
         if pos is None:
+            currently_inside.clear()
             continue
+
         ax, ay = pos
+        now_inside: set[str] = set()
         for sensor_id, (sx, sy) in sensor_offsets.items():
-            if now_sec - last_triggered.get(sensor_id, -1e9) < cooldown_sec:
-                continue
             if math.hypot(ax - sx, ay - sy) <= animal.trigger_radius_m:
-                last_triggered[sensor_id] = now_sec
-                triggers.append((animal.name, sensor_id))
+                now_inside.add(sensor_id)
+                if (
+                    sensor_id not in currently_inside
+                    and sim_clock - last_triggered.get(sensor_id, -1e9) >= cooldown_sec
+                ):
+                    last_triggered[sensor_id] = sim_clock
+                    triggers.append((animal.name, sensor_id))
+
+        currently_inside.clear()
+        currently_inside.update(now_inside)
     return triggers
 
 
@@ -304,7 +321,6 @@ def run_demo_simulation() -> None:
     )
 
     animals = _default_animals()
-    wave_duration_sec = max(a.finish_elapsed_sec for a in animals) + 1.0
 
     print(
         f"Deployed {len(sensor_specs)} sensors "
@@ -313,15 +329,16 @@ def run_demo_simulation() -> None:
     print(f"Global live map: http://127.0.0.1:{tracker.http_port}/")
     print(
         f"Warning signs (radius {SIGN_WARNING_RADIUS_M:.0f}m): "
-        f"sign_road_west, sign_road_east"
+        "sign_road_west, sign_road_east"
     )
-    print("Simulated animals:")
+    print("Simulated wildlife:")
     for animal in animals:
+        kmh = animal.speed_mps * 3.6
         print(
-            f"  - {animal.name}: {animal.speed_mps:.1f} m/s "
-            f"(starts at +{animal.start_delay_sec:.1f}s)"
+            f"  - {animal.name}: {animal.speed_mps:.1f} m/s ({kmh:.1f} km/h) "
+            f"[starts +{animal.start_delay_sec:.1f}s]"
         )
-    print("\nRunning continuous simulation waves (Press Ctrl+C to exit)...\n")
+    print("\nRunning continuous wildlife simulation (Press Ctrl+C to exit)...\n")
 
     time.sleep(1.5)  # Let MQTT connections and initial heartbeats settle
 
@@ -329,39 +346,31 @@ def run_demo_simulation() -> None:
     dt_sec = 0.2
     sim_clock = 0.0
     last_triggered: dict[str, float] = {}
+    inside_sensors: dict[str, set[str]] = {}
     last_fp_sec = -10.0
 
     try:
-        wave_num = 1
         while True:
-            print(f"--- Wave {wave_num}: animals entering forest ---")
-            elapsed = 0.0
-            while elapsed <= wave_duration_sec:
-                for animal_name, sensor_id in step_animals(
-                    animals=animals,
-                    sensor_offsets=sensor_offsets,
-                    elapsed_sec=elapsed,
-                    now_sec=sim_clock,
-                    last_triggered=last_triggered,
-                ):
-                    logger.debug("[%s] triggered %s", animal_name, sensor_id)
-                    fleet.trigger_motion(sensor_id)
+            for animal_name, sensor_id in step_animals(
+                animals=animals,
+                sensor_offsets=sensor_offsets,
+                sim_clock=sim_clock,
+                last_triggered=last_triggered,
+                inside_sensors=inside_sensors,
+            ):
+                logger.debug("[%s] triggered %s", animal_name, sensor_id)
+                fleet.trigger_motion(sensor_id)
 
-                # Inject frequent isolated false positives across the dense grid
-                if sim_clock - last_fp_sec >= 1.2 and sensor_ids:
-                    fp_sensor_id = rng.choice(sensor_ids)
-                    if sim_clock - last_triggered.get(fp_sensor_id, -1e9) >= 3.0:
-                        last_triggered[fp_sensor_id] = sim_clock
-                        fleet.trigger_motion(fp_sensor_id, confidence=0.4)
-                    last_fp_sec = sim_clock
+            # Inject occasional isolated false positives across the dense grid
+            if sim_clock - last_fp_sec >= 2.5 and sensor_ids:
+                fp_sensor_id = rng.choice(sensor_ids)
+                if sim_clock - last_triggered.get(fp_sensor_id, -1e9) >= 3.0:
+                    last_triggered[fp_sensor_id] = sim_clock
+                    fleet.trigger_motion(fp_sensor_id, confidence=0.4)
+                last_fp_sec = sim_clock
 
-                time.sleep(dt_sec)
-                elapsed += dt_sec
-                sim_clock += dt_sec
-
-            wave_num += 1
-            time.sleep(4.0)
-            sim_clock += 4.0
+            time.sleep(dt_sec)
+            sim_clock += dt_sec
     except KeyboardInterrupt:
         print("\n--- Stopping simulation ---")
     finally:
