@@ -66,8 +66,8 @@ class BaseMQTTNode:
     def disconnect(self) -> None:
         """Gracefully disconnects from the broker."""
         logger.info(f"Disconnecting [{self.client_id}] from MQTT Broker...")
-        self.client.loop_stop()
         self.client.disconnect()
+        self.client.loop_stop()
 
     def publish_json(
         self,
@@ -85,6 +85,10 @@ class BaseMQTTNode:
         self.client.subscribe(topic, qos=qos)
         logger.debug(f"[{self.client_id}] Subscribed to topic: {topic}")
 
+    def _announce_online(self) -> None:
+        if self.lwt_topic:
+            self.publish_json(self.lwt_topic, {"state": "online"}, qos=1, retain=True)
+
     # Internal MQTT Callbacks to be hooked by subclasses
     def _on_connect_internal(
         self,
@@ -96,11 +100,7 @@ class BaseMQTTNode:
     ) -> None:
         if reason_code == 0:
             logger.info(f"[{self.client_id}] Connected successfully.")
-            if self.lwt_topic:
-                # Announce online state
-                self.publish_json(
-                    self.lwt_topic, {"state": "online"}, qos=1, retain=True
-                )
+            self._announce_online()
             self.on_connected()
         else:
             logger.error(

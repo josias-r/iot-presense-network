@@ -8,7 +8,7 @@ load_dotenv(override=True)
 
 MQTT_BROKER_HOST = os.getenv("MQTT_BROKER_HOST", "127.0.0.1")
 MQTT_BROKER_PORT = int(os.getenv("MQTT_BROKER_PORT", "1883"))
-MQTT_KEEPALIVE_SEC = int(os.getenv("MQTT_KEEPALIVE_SEC", "60"))
+MQTT_KEEPALIVE_SEC = int(os.getenv("MQTT_KEEPALIVE_SEC", "15"))
 
 FOREST_ROOT_TOPIC = os.getenv("FOREST_ROOT_TOPIC", "forest")
 

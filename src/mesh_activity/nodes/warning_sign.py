@@ -50,8 +50,23 @@ class WarningSignNode(BaseMQTTNode):
         super().__init__(
             client_id=f"warning_sign_{sign_id}",
             lwt_topic=Topics.warning_sign_status(sign_id),
-            lwt_payload={"state": "offline", "sign_id": sign_id},
+            lwt_payload={
+                "sign_id": sign_id,
+                "state": "offline",
+                "location": {
+                    "latitude": location.latitude,
+                    "longitude": location.longitude,
+                },
+                "warning_radius_meters": warning_radius_meters,
+                "warning_active": False,
+                "triggering_track_id": None,
+                "eta_sec": None,
+                "distance_m": None,
+            },
         )
+
+    def _announce_online(self) -> None:
+        """Defers online announcement to on_connected()'s full status publish."""
 
     def _publish_status(self, state: str = "online") -> None:
         with self._lock:

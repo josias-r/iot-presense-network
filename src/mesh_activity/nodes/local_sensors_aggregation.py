@@ -174,24 +174,67 @@ class LocalSensorsAggregation:
             self._on_heartbeat(heartbeat, dist_m)
 
     def _handle_status(self, topic_sensor_id: str, payload: dict[str, Any]) -> None:
-        sensor_id = payload.get("sensor_id") or topic_sensor_id
+        sensor_id = str(payload.get("sensor_id") or topic_sensor_id)
         state = payload.get("state")
         if state not in ("online", "offline"):
             return
 
         is_online = state == "online"
+        loc: GeoPoint | None = None
+        if isinstance(payload.get("location"), dict):
+            try:
+                loc = GeoPoint(**payload["location"])
+            except (KeyError, TypeError, ValueError):
+                loc = None
+
         with self._lock:
             info = self._sensors.get(sensor_id)
             if info is None:
+                if loc is None:
+                    return
+                in_range, dist_m = self.is_within_radius(loc)
+                if not in_range:
+                    return
+                self._sensors[sensor_id] = LocalSensorInfo(
+                    sensor_id=sensor_id,
+                    location=loc,
+                    distance_m=dist_m,
+                    is_online=is_online,
+                )
+                if is_online:
+                    logger.info(
+                        "[%s] Sensor [%s] status changed to online.",
+                        self.node.client_id,
+                        sensor_id,
+                    )
+                else:
+                    logger.warning(
+                        "[%s] Sensor [%s] is OFFLINE (LWT).",
+                        self.node.client_id,
+                        sensor_id,
+                    )
                 return
+
+            if loc is not None:
+                in_range, dist_m = self.is_within_radius(loc)
+                if in_range:
+                    info.location = loc
+                    info.distance_m = dist_m
+
             if info.is_online != is_online:
                 info.is_online = is_online
-                logger.info(
-                    "[%s] Sensor [%s] status changed to %s.",
-                    self.node.client_id,
-                    sensor_id,
-                    state,
-                )
+                if is_online:
+                    logger.info(
+                        "[%s] Sensor [%s] status changed to online.",
+                        self.node.client_id,
+                        sensor_id,
+                    )
+                else:
+                    logger.warning(
+                        "[%s] Sensor [%s] is OFFLINE (LWT).",
+                        self.node.client_id,
+                        sensor_id,
+                    )
 
     def _handle_motion(self, payload: dict[str, Any]) -> None:
         try:

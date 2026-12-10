@@ -35,7 +35,29 @@ class SensorNode(BaseMQTTNode):
         super().__init__(
             client_id=f"sensor_{sensor_id}",
             lwt_topic=Topics.sensor_status(sensor_id),
-            lwt_payload={"state": "offline", "sensor_id": sensor_id},
+            lwt_payload={
+                "state": "offline",
+                "sensor_id": sensor_id,
+                "location": {
+                    "latitude": location.latitude,
+                    "longitude": location.longitude,
+                },
+            },
+        )
+
+    def _announce_online(self) -> None:
+        self.publish_json(
+            Topics.sensor_status(self.sensor_id),
+            {
+                "state": "online",
+                "sensor_id": self.sensor_id,
+                "location": {
+                    "latitude": self.location.latitude,
+                    "longitude": self.location.longitude,
+                },
+            },
+            qos=1,
+            retain=True,
         )
 
     def on_connected(self) -> None:

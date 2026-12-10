@@ -148,7 +148,21 @@ class MovementTrackerNode(BaseMQTTNode):
                 )
                 return
             with self._signs_lock:
+                prev = self._warning_signs.get(status.sign_id)
+                prev_state = prev.state if prev is not None else None
                 self._warning_signs[status.sign_id] = status
+            if status.state == "offline" and prev_state != "offline":
+                logger.warning(
+                    "[%s] Warning sign [%s] is OFFLINE (LWT).",
+                    self.tracker_id,
+                    status.sign_id,
+                )
+            elif status.state == "online" and prev_state == "offline":
+                logger.info(
+                    "[%s] Warning sign [%s] is back online.",
+                    self.tracker_id,
+                    status.sign_id,
+                )
             return
 
         state = payload.get("state")
@@ -158,12 +172,25 @@ class MovementTrackerNode(BaseMQTTNode):
             existing = self._warning_signs.get(sign_id)
             if existing is None:
                 return
+            prev_state = existing.state
             existing.state = str(state)
             if state == "offline":
                 existing.warning_active = False
                 existing.triggering_track_id = None
                 existing.eta_sec = None
                 existing.distance_m = None
+        if state == "offline" and prev_state != "offline":
+            logger.warning(
+                "[%s] Warning sign [%s] is OFFLINE (LWT).",
+                self.tracker_id,
+                sign_id,
+            )
+        elif state == "online" and prev_state == "offline":
+            logger.info(
+                "[%s] Warning sign [%s] is back online.",
+                self.tracker_id,
+                sign_id,
+            )
 
     def _on_sensor_motion(self, event: MotionEvent, _distance_m: float | None) -> None:
         """Updates the global heatmap peak tracker and publishes confirmed moving tracks."""

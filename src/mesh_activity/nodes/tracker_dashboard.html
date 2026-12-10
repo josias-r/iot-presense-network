@@ -315,10 +315,12 @@
             : isLit
               ? `<span class="badge alert">ALERT</span>`
               : `<span class="badge ok">CLEAR</span>`;
-          const detail = isLit
-            ? `Triggered by ${sign.triggering_track_id || "track"} · ` +
-              (sign.eta_sec === 0 ? `inside (${fmtNum(sign.distance_m)}m)` : `ETA ${fmtNum(sign.eta_sec)}s (${fmtNum(sign.distance_m)}m)`)
-            : `Radius ${fmtNum(sign.warning_radius_meters, 0)}m`;
+          const detail = sign.state !== "online"
+            ? `Offline (LWT) · Radius ${fmtNum(sign.warning_radius_meters, 0)}m`
+            : isLit
+              ? `Triggered by ${sign.triggering_track_id || "track"} · ` +
+                (sign.eta_sec === 0 ? `inside (${fmtNum(sign.distance_m)}m)` : `ETA ${fmtNum(sign.eta_sec)}s (${fmtNum(sign.distance_m)}m)`)
+              : `Radius ${fmtNum(sign.warning_radius_meters, 0)}m`;
           return `
             <div class="row ${isLit ? "alert-row" : ""}">
               <div class="row-head">
@@ -684,10 +686,10 @@
         ctx.stroke();
         ctx.restore();
 
-        ctx.fillStyle = isLit ? "#fecaca" : "#e2e8f0";
+        ctx.fillStyle = !isOnline ? "#94a3b8" : (isLit ? "#fecaca" : "#e2e8f0");
         ctx.font = "bold 11px sans-serif";
         ctx.textAlign = "center";
-        const tag = isLit ? `⚠ ${sign.sign_id}` : sign.sign_id;
+        const tag = !isOnline ? `${sign.sign_id} (OFFLINE)` : (isLit ? `⚠ ${sign.sign_id}` : sign.sign_id);
         ctx.fillText(tag, sx, sy + 20);
       }
 
@@ -705,7 +707,8 @@
           sen.battery_pct !== null && sen.battery_pct !== undefined
             ? ` · ${fmtNum(sen.battery_pct, 0)}%`
             : "";
-        const label = `${sen.sensor_id}${bat}`;
+        const statusSuffix = sen.is_online ? "" : " · OFFLINE";
+        const label = `${sen.sensor_id}${bat}${statusSuffix}`;
         ctx.font = "600 12px sans-serif";
         const padX = 8;
         const boxW = ctx.measureText(label).width + padX * 2;
