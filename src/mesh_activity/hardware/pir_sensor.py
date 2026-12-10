@@ -164,7 +164,7 @@ class GroveButtonSensorNode(GrovePIRSensorNode):
         pin: int,
         heartbeat_interval_sec: float = 30.0,
         battery_pct: float = 100.0,
-        poll_interval_sec: float = 0.05,
+        poll_interval_sec: float = 0.1,
         cooldown_sec: float = 0.25,
         warmup_sec: float = 0.0,
         motion_confidence: float = 1.0,
@@ -191,7 +191,7 @@ class GroveButtonSensorNode(GrovePIRSensorNode):
 _MODEL_CONFIGS: dict[str, tuple[type[GrovePIRSensorNode], float, float, int]] = {
     "pir": (GrovePIRSensorNode, 0.1, 2.0, 1),
     "digital-pir": (GroveDigitalPIRSensorNode, 0.05, 2.0, 2),
-    "button": (GroveButtonSensorNode, 0.05, 0.25, 1),
+    "button": (GroveButtonSensorNode, 0.1, 0.25, 1),
 }
 
 
@@ -234,7 +234,7 @@ def main() -> None:
         "--poll-interval",
         type=float,
         default=None,
-        help="GPIO polling interval in seconds (default: 0.1 for pir, 0.05 for digital-pir/button)",
+        help="GPIO polling interval in seconds (default: 0.1 for pir/button, 0.05 for digital-pir)",
     )
     parser.add_argument(
         "--cooldown",
