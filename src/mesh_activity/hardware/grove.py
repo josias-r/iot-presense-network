@@ -102,11 +102,17 @@ class GrovePiDigitalIO:
             try:
                 with self._i2c_bus_lock():
                     res = int(self._grovepi.pinMode(pin, mode))
-            except OSError as exc:
-                last_exc = exc
+            except (OSError, TypeError, ValueError) as exc:
+                last_exc = (
+                    exc
+                    if isinstance(exc, OSError)
+                    else OSError(f"GrovePi pinMode(D{pin}, {mode}) I2C error: {exc}")
+                )
                 if self._sleep_retry(attempt):
                     continue
-                raise
+                if isinstance(exc, OSError):
+                    raise
+                raise last_exc from exc
 
             if res != -1:
                 return
@@ -123,7 +129,7 @@ class GrovePiDigitalIO:
             try:
                 with self._i2c_bus_lock():
                     value = int(self._grovepi.digitalRead(pin))
-            except OSError as exc:
+            except (OSError, TypeError, ValueError) as exc:
                 if self._sleep_retry(attempt):
                     continue
                 logger.warning("GrovePi digitalRead(D%d) failed: %s", pin, exc)
@@ -156,7 +162,7 @@ class GrovePiDigitalIO:
             try:
                 with self._i2c_bus_lock():
                     res = int(self._grovepi.digitalWrite(pin, level))
-            except OSError as exc:
+            except (OSError, TypeError, ValueError) as exc:
                 if self._sleep_retry(attempt):
                     continue
                 logger.warning(
