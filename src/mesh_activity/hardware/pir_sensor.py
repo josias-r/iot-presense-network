@@ -154,9 +154,52 @@ class GroveDigitalPIRSensorNode(GrovePIRSensorNode):
         )
 
 
+class GroveButtonSensorNode(GrovePIRSensorNode):
+    """SensorNode tuned for a physical Grove - Button (triggers once per press)."""
+
+    def __init__(
+        self,
+        sensor_id: str,
+        location: GeoPoint,
+        pin: int,
+        heartbeat_interval_sec: float = 30.0,
+        battery_pct: float = 100.0,
+        poll_interval_sec: float = 0.05,
+        cooldown_sec: float = 0.25,
+        warmup_sec: float = 0.0,
+        motion_confidence: float = 1.0,
+        debounce_samples: int = 1,
+        active_high: bool = True,
+        io: GrovePiDigitalIO | None = None,
+    ) -> None:
+        super().__init__(
+            sensor_id=sensor_id,
+            location=location,
+            pin=pin,
+            heartbeat_interval_sec=heartbeat_interval_sec,
+            battery_pct=battery_pct,
+            poll_interval_sec=poll_interval_sec,
+            cooldown_sec=cooldown_sec,
+            warmup_sec=warmup_sec,
+            motion_confidence=motion_confidence,
+            debounce_samples=debounce_samples,
+            active_high=active_high,
+            io=io,
+        )
+
+
+_MODEL_CONFIGS: dict[str, tuple[type[GrovePIRSensorNode], float, float, int]] = {
+    "pir": (GrovePIRSensorNode, 0.1, 2.0, 1),
+    "digital-pir": (GroveDigitalPIRSensorNode, 0.05, 2.0, 2),
+    "button": (GroveButtonSensorNode, 0.05, 0.25, 1),
+}
+
+
 def main() -> None:
-    """CLI entry point to run a GrovePi PIR motion sensor node."""
-    parser = argparse.ArgumentParser(description="Run a GrovePi PIR Motion Sensor Node")
+    """CLI entry point to run a GrovePi digital trigger sensor node."""
+    parser = argparse.ArgumentParser(
+        description="Run a GrovePi PIR / Button Sensor Node"
+    )
     parser.add_argument(
         "--id", required=True, help="Unique sensor identifier (e.g. pir_d2)"
     )
@@ -174,9 +217,12 @@ def main() -> None:
     )
     parser.add_argument(
         "--model",
-        choices=("pir", "digital-pir"),
+        choices=("pir", "digital-pir", "button"),
         default="pir",
-        help="Sensor hardware variant: 'pir' (Grove PIR Motion Sensor) or 'digital-pir' (Grove Digital PIR Sensor)",
+        help=(
+            "Sensor hardware variant: 'pir' (Grove PIR Motion Sensor), "
+            "'digital-pir' (Grove Digital PIR Sensor), or 'button' (Grove Button)"
+        ),
     )
     parser.add_argument(
         "--interval",
@@ -188,25 +234,25 @@ def main() -> None:
         "--poll-interval",
         type=float,
         default=None,
-        help="PIR GPIO polling interval in seconds (default: 0.1 for pir, 0.05 for digital-pir)",
+        help="GPIO polling interval in seconds (default: 0.1 for pir, 0.05 for digital-pir/button)",
     )
     parser.add_argument(
         "--cooldown",
         type=float,
-        default=2.0,
-        help="Minimum seconds between rising-edge motion triggers (default: 2.0)",
+        default=None,
+        help="Minimum seconds between rising-edge triggers (default: 2.0 for pir/digital-pir, 0.25 for button)",
     )
     parser.add_argument(
         "--warmup",
         type=float,
         default=0.0,
-        help="Optional PIR stabilization warmup delay in seconds (default: 0.0)",
+        help="Optional stabilization warmup delay in seconds (default: 0.0)",
     )
     parser.add_argument(
         "--debounce",
         type=int,
         default=None,
-        help="Consecutive active reads required before triggering (default: 1 for pir, 2 for digital-pir)",
+        help="Consecutive active reads required before triggering (default: 1 for pir/button, 2 for digital-pir)",
     )
 
     args = parser.parse_args()
@@ -214,11 +260,9 @@ def main() -> None:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s"
     )
-    default_poll = 0.05 if args.model == "digital-pir" else 0.1
-    default_debounce = 2 if args.model == "digital-pir" else 1
-    sensor_cls = (
-        GroveDigitalPIRSensorNode if args.model == "digital-pir" else GrovePIRSensorNode
-    )
+    sensor_cls, default_poll, default_cooldown, default_debounce = _MODEL_CONFIGS[
+        args.model
+    ]
     node = sensor_cls(
         sensor_id=args.id,
         location=GeoPoint(latitude=args.lat, longitude=args.lon),
@@ -227,7 +271,7 @@ def main() -> None:
         poll_interval_sec=(
             args.poll_interval if args.poll_interval is not None else default_poll
         ),
-        cooldown_sec=args.cooldown,
+        cooldown_sec=(args.cooldown if args.cooldown is not None else default_cooldown),
         warmup_sec=args.warmup,
         debounce_samples=(
             args.debounce if args.debounce is not None else default_debounce
@@ -244,7 +288,7 @@ def main() -> None:
         while True:
             time.sleep(1.0)
     except KeyboardInterrupt:
-        print(f"\nShutting down Grove PIR sensor {args.id}...")
+        print(f"\nShutting down Grove {args.model} sensor {args.id}...")
     finally:
         node.stop()
 
